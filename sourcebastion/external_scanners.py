@@ -1104,16 +1104,18 @@ class SemgrepScanner(ScannerWrapper):
             # Recognize engine failures even when the Python CLI itself exits 2.
             # Emit fixed categories only: arbitrary stderr includes source text.
             stderr = result.stderr or ""
+            engine_failed = False
             for marker, category in (("out of memory", "memory_exhaustion"),
                                      ("Out_of_memory", "memory_exhaustion"),
                                      ("SIGKILL", "engine_killed"),
                                      ("SIGSEGV", "engine_crashed"),
                                      ("unexpected output", "engine_error")):
                 if marker in stderr:
+                    engine_failed = True
                     print(f"semgrep: diagnostic={category}", file=sys.stderr, flush=True)
-            # Semgrep reserves exit 1 for blocking findings. Fatal errors use
-            # other codes or populate the JSON error collection.
-            if result.returncode not in (0, 1):
+            # OpenGrep also uses exit 2 for a file-scoped AST builder error.
+            # Require a report that can account for that exit below.
+            if result.returncode not in (0, 1, 2) or (result.returncode == 2 and engine_failed):
                 self._fail("execution_failed")
 
             try:
@@ -1141,7 +1143,8 @@ class SemgrepScanner(ScannerWrapper):
             # It is an allowlist, not a denylist: only `warn` and `info` are
             # known to be non-fatal, so a missing, null, empty, unrecognised
             # or non-string level fails closed. The pinned engine also emits
-            # a file-scoped AST builder error with level `error` and exit 0.
+            # a file-scoped AST builder error with level `error` and exit 0
+            # or 2.
             # Preserve its other results only for that known diagnostic.
             #
             # A scoped scan is held to a stricter rule -- see
@@ -1178,21 +1181,29 @@ class SemgrepScanner(ScannerWrapper):
                     counts[kind] = counts.get(kind, 0) + 1
                 print("semgrep: error_counts=" + json.dumps(counts, sort_keys=True),
                       file=sys.stderr, flush=True)
+            ast_error_paths = set()
             for error in errors:
                 level = error.get("level")
                 kind = error.get("type")
                 if isinstance(kind, list) and kind:
                     kind = kind[0]
-                path = error.get("path")
-                if (result.returncode == 0 and level == "error" and error.get("code") == 2
+                error_path = error.get("path")
+                if (result.returncode in (0, 2) and level == "error" and error.get("code") == 2
                         and kind in ("AST builder error", "AstBuilderError")
-                        and isinstance(path, str) and path):
+                        and isinstance(error_path, str) and error_path):
+                    ast_error_paths.add(error_path)
                     continue
                 if not isinstance(level, str) or level.lower() not in {"warn", "info"}:
                     self._fail("execution_failed")
             # These are the engine's skipped path entries. Count them without
             # copying source paths into the report or scanner logs.
             paths = data.get("paths")
+            if result.returncode == 2:
+                scanned = paths.get("scanned") if isinstance(paths, dict) else None
+                if (not ast_error_paths or not isinstance(scanned, list)
+                        or any(not isinstance(item, str) or not item for item in scanned)
+                        or not set(scanned).difference(ast_error_paths)):
+                    self._fail("execution_failed")
             skipped = paths.get("skipped", []) if isinstance(paths, dict) else None
             reasons = {
                 "exceeded_size_limit": "size_limit_skips",

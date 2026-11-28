@@ -407,14 +407,14 @@ def test_output_conversion_failure_discards_all_outputs(tmp_path, method_name, c
     assert not second.exists()
 
 
-def _semgrep_report(tmp_path, payload, *, require_complete_coverage=False):
+def _semgrep_report(tmp_path, payload, *, require_complete_coverage=False, returncode=0, stderr=""):
     """Run SemgrepScanner against a canned semgrep report."""
     scanner = SemgrepScanner(extra_rules_dirs=["rules/python"])
 
     def write_report(command, **_kwargs):
         report_path = Path(command[command.index("--output") + 1])
         report_path.write_text(json.dumps(payload))
-        return subprocess.CompletedProcess(command, 0, "", "")
+        return subprocess.CompletedProcess(command, returncode, "", stderr)
 
     with (
         patch.object(scanner, "is_installed", return_value=True),
@@ -499,8 +499,10 @@ def test_semgrep_error_without_a_level_fails_closed(tmp_path):
     assert raised.value.code == "execution_failed"
 
 
-@pytest.mark.parametrize("diagnostic", [PARTIAL_PARSING_ERROR, AST_BUILDER_ERROR])
-def test_semgrep_keeps_findings_alongside_a_partial_parse(tmp_path, diagnostic):
+@pytest.mark.parametrize(("diagnostic", "returncode"), [
+    (PARTIAL_PARSING_ERROR, 0), (AST_BUILDER_ERROR, 0), (AST_BUILDER_ERROR, 2),
+])
+def test_semgrep_keeps_findings_alongside_a_partial_parse(tmp_path, diagnostic, returncode):
     """The findings from the files semgrep *could* read must survive."""
     issues, raw_path = _semgrep_report(
         tmp_path,
@@ -522,7 +524,9 @@ def test_semgrep_keeps_findings_alongside_a_partial_parse(tmp_path, diagnostic):
                 }
             ],
             "errors": [diagnostic],
+            "paths": {"scanned": ["app.py", "broken.go"]},
         },
+        returncode=returncode,
     )
     try:
         assert len(issues) == 1
@@ -530,10 +534,26 @@ def test_semgrep_keeps_findings_alongside_a_partial_parse(tmp_path, diagnostic):
         os.unlink(raw_path)
 
 
-def test_semgrep_ast_builder_diagnostic_cannot_replace_incremental_findings(tmp_path):
-    payload = {"results": [], "errors": [AST_BUILDER_ERROR]}
+@pytest.mark.parametrize("returncode", [0, 2])
+def test_semgrep_ast_builder_diagnostic_cannot_replace_incremental_findings(tmp_path, returncode):
+    payload = {"results": [], "errors": [AST_BUILDER_ERROR], "paths": {"scanned": ["app.py", "broken.go"]}}
     with pytest.raises(ScannerExecutionError, match="execution_failed"):
-        _semgrep_report(tmp_path, payload, require_complete_coverage=True)
+        _semgrep_report(tmp_path, payload, require_complete_coverage=True, returncode=returncode)
+
+
+@pytest.mark.parametrize(("errors", "paths", "stderr"), [
+    ([PARTIAL_PARSING_ERROR], {"scanned": ["app.py"]}, ""),
+    ([{**AST_BUILDER_ERROR, "path": ""}], {"scanned": ["app.py"]}, ""),
+    ([AST_BUILDER_ERROR, {"level": "error", "type": "RuleParseError"}], {"scanned": ["app.py"]}, ""),
+    ([AST_BUILDER_ERROR], {}, ""),
+    ([AST_BUILDER_ERROR], {"scanned": []}, ""),
+    ([AST_BUILDER_ERROR], {"scanned": ["broken.go"]}, ""),
+    ([AST_BUILDER_ERROR], {"scanned": ["app.py"]}, "SIGKILL"),
+])
+def test_semgrep_exit_two_requires_proof_of_file_only_failure(tmp_path, errors, paths, stderr):
+    payload = {"results": [], "errors": errors, "paths": paths}
+    with pytest.raises(ScannerExecutionError, match="execution_failed"):
+        _semgrep_report(tmp_path, payload, returncode=2, stderr=stderr)
 
 
 @pytest.mark.parametrize("level", [None, "", "fatal", "unknown", 0, []])

@@ -63,6 +63,7 @@ def run_pack(keys, algorithm, pack):
         serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
     )).decode()
     token = "ghp_" + hashlib.sha256(seed).hexdigest()[:36]
+    sandbox = "sk_test_" + hashlib.sha256(seed + b"sandbox").hexdigest()[:48]
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         for index, key in enumerate(keys):
@@ -71,6 +72,7 @@ def run_pack(keys, algorithm, pack):
             "guard-private.env": f'{name}="{private}"\n',
             "guard-compound.env": f'{name}="{neighboring}"; GITHUB_TOKEN="{token}"\n',
             "guard-wrong-name.env": f'SERVICE_API_KEY="{neighboring}"\n',
+            "guard-sandbox.env": f'STRIPE_PUBLISHABLE_KEY="{sandbox}"\n',
         }
         for path, content in guards.items():
             (root / path).write_text(content)
@@ -82,7 +84,8 @@ def run_pack(keys, algorithm, pack):
         encoded = normalized(enhanced)
         assert encoded == normalized(repeat)
         assert normalized(enhanced, ("secret_likelihood",)) == normalized(baseline, ("secret_likelihood",))
-        assert all(not any(value in row for value in (*keys, private, neighboring, token)) for row in encoded)
+        fixture_values = (*keys, private, neighboring, token, sandbox)
+        assert all(not any(value in row for value in fixture_values) for row in encoded)
         public = [row for row in enhanced if row["file"] not in guards]
         guard_rows = [row for row in enhanced if row["file"] in guards]
         high = [row for row in public if row.get("secret_likelihood") in HIGH]

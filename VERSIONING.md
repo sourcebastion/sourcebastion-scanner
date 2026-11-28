@@ -2,16 +2,20 @@
 
 SourceBastion Scanner uses semantic versions, but releases are deliberately
 manual. A release changes public container tags and therefore requires both a
-reviewed source change and a second-person approval.
+reviewed source change and the owner's approval of the protected `release`
+environment.
 
 ## Prepare a release
 
 1. Open a pull request that updates `VERSION` to the next `MAJOR.MINOR.PATCH`
    value and adds a useful entry to `CHANGELOG.md`.
 2. Merge only after all required checks and the independent review pass.
-3. From `main`, dispatch the `Release` workflow with the exact version prefixed
-   by `v` (for example `v1.7.31`).
-4. A different named reviewer approves the protected `release` environment.
+3. Merging changes `VERSION` on `main`, and `Release dispatch` then requests
+   the `Release` workflow. If the initiator cannot run, dispatch `Release` by
+   hand from `main` with the exact version prefixed by `v` (for example
+   `v1.7.31`).
+4. The owner approves the protected `release` environment. The same person
+   may also have merged the release pull request.
 
 The workflow rejects a version that does not match `VERSION`, a non-semantic
 version, a dispatch outside `main`, or a published tag. It creates a draft

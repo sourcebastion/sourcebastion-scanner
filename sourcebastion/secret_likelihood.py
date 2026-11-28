@@ -34,13 +34,23 @@ _MAX_EXACT_CHECKS = 128
 _PUBLISHABLE_ASSIGNMENT = re.compile(
     rb"(?:(?P<stripe>stripe_publishable_key|stripe_public_key)"
     rb"|(?P<clerk>(?:next_public_|vite_)?clerk_publishable_key)"
-    rb"""|(?P<supabase>(?:next_public_|vite_)?supabase_publishable_key))[ \t]*[:=][ \t]*['"]?""",
+    rb"|(?P<supabase>(?:next_public_|vite_)?supabase_publishable_key)"
+    rb"|(?P<ed25519>ed25519_verification_key)|(?P<ed448>ed448_verification_key)"
+    rb"""|(?P<x25519>x25519_recipient_key)|(?P<x448>x448_recipient_key))[ \t]*[:=][ \t]*['"]?""",
     re.IGNORECASE,
 )
 _STRIPE_PUBLISHABLE_KEY = re.compile(rb"pk_(?:test|live)_[A-Za-z0-9]{24,128}")
 _SUPABASE_PUBLISHABLE_KEY = re.compile(rb"sb_publishable_[A-Za-z0-9_-]{22}_[A-Za-z0-9_-]{8}")
 _CLERK_DEV_HOST = re.compile(rb"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.clerk\.accounts\.dev\$")
 _PLACEHOLDER = re.compile(rb"(?:YOUR_(?:SERVICE_)?API_KEY_HERE|<your-api-key>|<your-key>)", re.IGNORECASE)
+# RFC 8410 section 4 specifies SubjectPublicKeyInfo with absent parameters
+# and a byte-aligned BIT STRING. Each bounded DER form has a fixed header.
+_PUBLIC_KEY_DER = {
+    "x25519": (bytes.fromhex("302a300506032b656e032100"), 32),
+    "x448": (bytes.fromhex("3042300506032b656f033900"), 56),
+    "ed25519": (bytes.fromhex("302a300506032b6570032100"), 32),
+    "ed448": (bytes.fromhex("3043300506032b6571033a00"), 57),
+}
 
 
 def _read_regular_file(root, file_path, scan_started_ns):
@@ -85,6 +95,18 @@ def _is_publishable_key(family, value):
             return False
         return base64.b64encode(hostname) == payload and _CLERK_DEV_HOST.fullmatch(hostname) is not None
     return False
+
+
+def _is_der_public_key(family, value):
+    header, key_size = _PUBLIC_KEY_DER[family]
+    der_size = len(header) + key_size
+    if len(value) != 4 * ((der_size + 2) // 3):
+        return False
+    try:
+        der = base64.b64decode(value, validate=True)
+    except binascii.Error:
+        return False
+    return len(der) == der_size and der.startswith(header) and base64.b64encode(der) == value
 
 
 def gitleaks_benign_codes(root, findings, *, scan_started_ns):
@@ -135,7 +157,8 @@ def gitleaks_benign_codes(root, findings, *, scan_started_ns):
             if (after not in (b"", b"\r") or not family or not before.rstrip(b" \t").endswith(b"=")
                     or not (name == ".env" or name.startswith(".env.") or name.endswith(".env"))):
                 continue
-        candidates.append((family is None, path, line, start, end, index, before, after, family))
+        priority = 2 if family is None else int(family in _PUBLIC_KEY_DER)
+        candidates.append((priority, path, line, start, end, index, before, after, family))
 
     result = {}
     loaded_path = None
@@ -157,11 +180,14 @@ def gitleaks_benign_codes(root, findings, *, scan_started_ns):
         span = source_line[start - 1:end]
         if len(span) <= len(before) + len(after) or not span.startswith(before) or not span.endswith(after):
             continue
-        if (after in (b"", b"\r")
+        if ((after in (b"", b"\r") or family in _PUBLIC_KEY_DER)
                 and source_line.removesuffix(b"\r").strip(b" \t") != span.removesuffix(b"\r")):
             continue
         value = span[len(before):len(span) - len(after)]
-        if _is_publishable_key(family, value):
+        if family in _PUBLIC_KEY_DER:
+            if _is_der_public_key(family, value):
+                result[index] = "v1:public-key"
+        elif _is_publishable_key(family, value):
             result[index] = "v1:public-key"
         elif _PLACEHOLDER.fullmatch(value):
             result[index] = "v1:placeholder"

@@ -63,6 +63,42 @@ def test_explicit_publishable_assignment_is_checked_within_shared_budget(tmp_pat
     }
 
 
+@pytest.mark.parametrize(("name", "header", "length"), [
+    ("ED25519_VERIFICATION_KEY", "302a300506032b6570032100", 32),
+    ("ED448_VERIFICATION_KEY", "3043300506032b6571033a00", 57),
+    ("X25519_RECIPIENT_KEY", "302a300506032b656e032100", 32),
+    ("X448_RECIPIENT_KEY", "3042300506032b656f033900", 56),
+])
+def test_verification_and_recipient_assignments_require_an_exact_public_der_key(tmp_path, name, header, length):
+    der = bytes.fromhex(header) + random.Random(8410).randbytes(length)
+
+    def encode(data):
+        return base64.b64encode(data).decode()
+
+    prefix = f'{name}="'
+    variants = [
+        (prefix, encode(der), '"', ""),
+        (prefix, encode(der + b"\x00"), '"', ""),
+        (prefix, encode(der[:8] + b"\x01" + der[9:]), '"', ""),
+        ('SERVICE_API_KEY="', encode(der), '"', ""),
+        (prefix, encode(der), '"', '; SERVICE_API_KEY="synthetic-credential"'),
+        (f"{name}=", encode(der), "", ""),
+    ]
+    evidence = []
+    for index, (before, value, after, suffix) in enumerate(variants):
+        path = f"case-{index}.env"
+        match_length = len(before) + len(value) + len(after)
+        (tmp_path / path).write_text(before + value + after + suffix + "\n")
+        evidence.append((path, {
+            "RuleID": "generic-api-key", "Secret": "REDACTED",
+            "Match": before + "REDACTED" + after,
+            "StartLine": 1, "EndLine": 1, "StartColumn": 1, "EndColumn": match_length,
+        }))
+    assert gitleaks_benign_codes(tmp_path, evidence, scan_started_ns=time.time_ns()) == {
+        0: "v1:public-key", 5: "v1:public-key",
+    }
+
+
 @pytest.mark.skipif(shutil.which("gitleaks") is None, reason="requires the pinned Gitleaks binary")
 def test_public_client_formats_require_full_values_and_provider_context(tmp_path):
     rng = random.Random(671129)

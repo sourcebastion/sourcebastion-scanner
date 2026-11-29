@@ -205,7 +205,8 @@ but they do not publish or increment a release automatically.
    `vMAJOR.MINOR.PATCH` value and a recorded reason, for when the initiator cannot run.
    Its Python input accepts a minor such as `3.14` or the exact reviewed patch.
    Publication always uses the exact `PYTHON_VERSION` pin and its verified locks.
-4. A second release authority approves the protected `release` environment.
+4. The owner approves the protected `release` environment. The same person
+   may also have merged the release pull request.
 5. The workflow builds and scans the complete AMD64/ARM64 image by digest, promotes public tags only
    after every gate passes, then publishes the draft GitHub release.
 

@@ -121,6 +121,11 @@ means RBAC, database roles and scoped credentials, not custom controllers.
   for example contract and validation first, then the component, then
   integration — rather than one PR of thousands of lines. Escalate to the owner only for decisions,
   disagreements between agents, or actions the permissions reserve for them.
+- **One owner approves releases.** SourceBastion has a single human owner.
+  The owner may merge a release PR and approve the protected `release`
+  environment for the same release. This is the normal path. Agents never
+  approve the `release` environment, and the cross-review rule above still
+  applies to the release PR itself.
 - **Live actions** follow the standing authorization in the active milestone's
   README. For M051: staging allowed; development read-only and disposable
   fixtures only, with every live change owner-run; production none.

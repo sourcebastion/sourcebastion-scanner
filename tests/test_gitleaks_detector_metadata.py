@@ -51,7 +51,9 @@ def test_redacted_stock_scans_export_detection_metadata(tmp_path):
 @pytest.mark.skipif(shutil.which("gitleaks") is None or shutil.which("git") is None,
                     reason="requires the pinned Gitleaks binary and Git")
 def test_only_current_tree_exposes_in_process_redacted_matches(tmp_path):
-    (tmp_path / "settings.env").write_text('STRIPE_PUBLISHABLE_KEY="pk_test_Q1w2E3r4T5y6U7i8O9p0AaBbCcDdEeFf"\n')
+    alphabet = string.ascii_letters + string.digits
+    publishable = "pk_test_" + "".join(random.Random(671128).choices(alphabet, k=32))
+    (tmp_path / "settings.env").write_text(f'STRIPE_PUBLISHABLE_KEY="{publishable}"\n')
     for args in (
         ("init", "-q"), ("add", "."),
         ("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture"),

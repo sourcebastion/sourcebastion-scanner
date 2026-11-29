@@ -1,5 +1,15 @@
 ## Unreleased
 
+## [2.2.1] - 2026-11-29
+
+Current-tree Gitleaks findings can carry the advisory `v1:public-key` code
+for exact RFC 8410 DER public keys in Ed25519 and Ed448 verification-key
+assignments and X25519 and X448 recipient-key assignments. The rule checks
+the whole assignment and preserves finding severity and identity (M067 S01/T02).
+
+OpenGrep retains findings from successfully scanned files when another file
+has an AST error and reports the skipped-file count in coverage (M066 S02/T08).
+
 ## [2.2.0] - 2026-11-27
 
 SAST now runs on OpenGrep 2.1.0 instead of Semgrep CE. The image installs the

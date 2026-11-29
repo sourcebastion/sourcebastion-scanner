@@ -1,5 +1,10 @@
 ## Unreleased
 
+Gitleaks findings expose optional detector-reported entropy as
+`gitleaks_entropy`. The platform computes the advisory false-positive
+likelihood from detector metadata and, for hosted current-tree scans,
+the matching source snapshot (M067 S01/T02).
+
 ## [2.2.1] - 2026-11-29
 
 Current-tree Gitleaks findings can carry the advisory `v1:public-key` code

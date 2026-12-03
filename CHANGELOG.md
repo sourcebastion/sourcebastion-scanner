@@ -1,5 +1,13 @@
 ## Unreleased
 
+## [2.2.2] - 2026-12-03
+
+### What's Changed
+* Task: M066/S02/T08 qualify the patched KICS defaults by @jfelten in https://github.com/sourcebastion/sourcebastion-scanner/pull/258
+
+
+**Full Changelog**: https://github.com/sourcebastion/sourcebastion-scanner/compare/v2.2.1...v2.2.2
+
 ## [2.2.1] - 2026-11-29
 
 Current-tree Gitleaks findings can carry the advisory `v1:public-key` code

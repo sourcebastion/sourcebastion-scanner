@@ -2,11 +2,17 @@
 
 ## [2.2.2] - 2026-12-03
 
-### What's Changed
-* Task: M066/S02/T08 qualify the patched KICS defaults by @jfelten in https://github.com/sourcebastion/sourcebastion-scanner/pull/258
-
-
-**Full Changelog**: https://github.com/sourcebastion/sourcebastion-scanner/compare/v2.2.1...v2.2.2
+- KICS reuses a compiled whitespace expression and applies the qualified
+  query timeout. [#258](https://github.com/sourcebastion/sourcebastion-scanner/pull/258)
+- Inventory discovery and validation accept up to 150,000 source entries.
+  [#260](https://github.com/sourcebastion/sourcebastion-scanner/pull/260)
+- Gitleaks exports optional detector-reported entropy. The platform calculates
+  advisory likelihood from detector metadata and the hosted current-tree
+  snapshot. [#256](https://github.com/sourcebastion/sourcebastion-scanner/pull/256)
+- The opt-in private hosted integration can match offline Kingfisher and
+  Gitleaks occurrences by path, line and per-scan digest. Provider-specific
+  Kingfisher-only findings are marked `not_assessed`.
+  [#257](https://github.com/sourcebastion/sourcebastion-scanner/pull/257)
 
 ## [2.2.1] - 2026-11-29
 

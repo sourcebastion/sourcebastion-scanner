@@ -18,8 +18,9 @@ A source epoch change invalidates documents; a missed final deadline also
 refuses consumption. This is detection within one operation, not persistent
 custody or a universal filesystem isolation guarantee.
 
-The default maxima are the accepted S01 ceilings: 100,000 traversal entries,
-64 directory levels, 2 MiB/file, 256 MiB retained parsed text, 150 seconds
+The source traversal cap is 150,000 entries, aligned with hosted checkout
+admission in M066. The other input maxima are 64 directory levels,
+2 MiB/file, 256 MiB retained parsed text, 150 seconds
 (clamped to the outer deadline by the controller), 64 include levels,
 4,096 targets/origin and 5,000,000 reference checks. Limits may only decrease.
 Logical pip lines have an additional conservative 16 KiB cap. The pip record

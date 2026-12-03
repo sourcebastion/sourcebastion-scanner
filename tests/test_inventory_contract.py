@@ -300,8 +300,10 @@ def test_inventory_records_the_extended_source_traversal_limit():
     from sourcebastion.inventory.inputs import Limits
 
     assert Limits().entries == 150_000
-    assert InventoryLimits(traversal_entries=Limits().entries).traversal_entries == 150_000
-    assert InventoryLimits().traversal_entries == 100_000
+    assert InventoryLimits().traversal_entries == Limits().entries
+    old_inventory = inventory(limits=InventoryLimits(traversal_entries=100_000))
+    stored = canonical_bytes(old_inventory)
+    assert Inventory.model_validate_json(stored).limits.traversal_entries == 100_000
 
 
 def test_serialization_is_deterministic_and_budget_refusal_is_not_truncation():

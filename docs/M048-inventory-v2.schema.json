@@ -1146,7 +1146,7 @@
           "type": "integer"
         },
         "traversal_entries": {
-          "default": 100000,
+          "default": 150000,
           "maximum": 150000,
           "minimum": 1,
           "title": "Traversal Entries",

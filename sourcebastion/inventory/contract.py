@@ -621,9 +621,7 @@ class InventoryLimits(Record):
     aggregate_cpu_seconds: Annotated[float, Field(gt=0, le=120)] = 120.0
     pipeline_wall_seconds: Annotated[float, Field(gt=0, le=150)] = 150.0
     pids: Annotated[int, Field(ge=1, le=256)] = 256
-    # New producers record the configured cap. Retain the historical default
-    # when decoding an older limit record with the field omitted.
-    traversal_entries: Annotated[int, Field(ge=1, le=MAX_SOURCE_ENTRIES)] = 100_000
+    traversal_entries: Annotated[int, Field(ge=1, le=MAX_SOURCE_ENTRIES)] = MAX_SOURCE_ENTRIES
     traversal_depth: Annotated[int, Field(ge=1, le=64)] = 64
     source_file_bytes: Annotated[int, Field(ge=1, le=2 * 1024**2)] = 2 * 1024**2
     parsed_text_bytes: Annotated[int, Field(ge=1, le=256 * 1024**2)] = 256 * 1024**2

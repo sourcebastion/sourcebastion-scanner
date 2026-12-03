@@ -22,7 +22,8 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Dict
 
-from sourcebastion.external_scanners import ExternalScannerManager, ScannerExecutionError
+from sourcebastion.external_scanners import ExternalScannerManager, KingfisherScanner, ScannerExecutionError
+from sourcebastion import secret_match
 
 
 PLAN_VERSION = "sourcebastion.scan-plan.v1"
@@ -33,6 +34,9 @@ COMPONENT_NAMES = {
     "custom_php": "php-vuln",
     "kics": "kics",
     "grype": "grype",
+    # M068 S02: only the private deep secret scanning image has Kingfisher, and
+    # only a plan the platform sends with this component runs it.
+    "kingfisher": "kingfisher",
 }
 _FINDING_SCANNERS = {
     "gitleaks": {"gitleaks"},
@@ -40,6 +44,7 @@ _FINDING_SCANNERS = {
     "custom_php": {"php-vuln-scanner"},
     "kics": {"kics"},
     "grype": {"grype"},
+    "kingfisher": {"kingfisher"},
 }
 MAX_PLAN_BYTES = 256 * 1024
 MAX_COMPONENTS = 16
@@ -91,8 +96,12 @@ _DIAGNOSTIC_CODES = ScannerExecutionError.VALID_CODES | {
     "execution_limit_exceeded",
     "component_unchanged",
     "cancelled",
+    # Kingfisher ran, but Gitleaks' values from the same scan and scope weren't
+    # available, so its findings couldn't be matched and none are reported.
+    "comparison_unavailable",
 }
-_PARTIAL_COMPONENTS = {"gitleaks", "semgrep", "custom_php", "kics"}
+_PARTIAL_COMPONENTS = {"gitleaks", "semgrep", "custom_php", "kics", "kingfisher"}
+_VERSION_VALUE = re.compile(r"^[0-9A-Za-z.+-]{1,64}$")
 
 
 class IncrementalContractError(ValueError):
@@ -599,6 +608,13 @@ def execute_scan_plan(
     manager = ExternalScannerManager(
         enabled_scanners=[COMPONENT_NAMES[item["name"]] for item in plan["components"]]
     )
+    planned_names = {item["name"] for item in plan["components"]}
+    kingfisher_rows = None
+    if "kingfisher" in planned_names:
+        digester = secret_match.ValueDigester()
+        manager.scanners["kingfisher"] = KingfisherScanner(digester)
+        if "gitleaks" in planned_names:
+            manager.scanners["gitleaks"].value_digester = digester
     started_at = datetime.now(timezone.utc).replace(microsecond=0)
     started_monotonic = time.monotonic()
     component_results = []
@@ -639,7 +655,7 @@ def execute_scan_plan(
             findings = scanner.scan_units(source_path, component["iac_units"])
         elif mode == "partial":
             findings = scanner.scan_paths(source_path, component["covered_paths"])
-        elif name == "gitleaks":
+        elif name in ("gitleaks", "kingfisher"):
             findings = scanner.scan_current_tree(source_path)
         else:
             findings = scanner.scan(source_path)
@@ -693,6 +709,12 @@ def execute_scan_plan(
                         status = "failed"
                         diagnostic_code = "execution_limit_exceeded"
                         cancelled = True
+                    elif name == "kingfisher" and isinstance(findings, list):
+                        # Rows, not findings: they become findings, or
+                        # confirmations of Gitleaks', once every component ends.
+                        kingfisher_rows, findings = findings, []
+                        status = "complete"
+                        diagnostic_code = None
                     elif not isinstance(findings, list):
                         findings = []
                         status = "failed"
@@ -764,6 +786,11 @@ def execute_scan_plan(
                 }
             )
 
+    if kingfisher_rows is not None:
+        total_findings, finding_metadata_bytes = _apply_secret_match(
+            component_results, plan, kingfisher_rows, manager.scanners.get("gitleaks"),
+            total_findings, finding_metadata_bytes)
+
     body = {
         "schema_version": RESULT_VERSION,
         "observed_head_sha": observed_head,
@@ -778,6 +805,15 @@ def execute_scan_plan(
         ),
         "components": component_results,
     }
+    if "kingfisher" in planned_names:
+        versions = {
+            name: manager.scanners[COMPONENT_NAMES[name]].version
+            for name in ("gitleaks", "kingfisher")
+            if name in planned_names and getattr(manager.scanners[COMPONENT_NAMES[name]], "version", None)
+        }
+        body["detector_versions"] = {
+            name: value for name, value in versions.items() if _VERSION_VALUE.fullmatch(value)
+        }
     if component_metrics_enabled() and metrics:
         body["component_metrics"] = {
             item["name"]: metrics[item["name"]] for item in plan["components"] if item["name"] in metrics
@@ -786,6 +822,49 @@ def execute_scan_plan(
         {**body, "result_digest": _sha256(body)},
         plan,
     )
+
+
+def _apply_secret_match(results, plan, rows, gitleaks_scanner, total_findings, metadata_bytes):
+    """Match Kingfisher's rows with Gitleaks' findings from the same scan (M068 S02).
+
+    Runs after every component has ended, in plan order, so completion order
+    can't change the result. Gitleaks' findings change only by gaining their
+    detector sources, and only when the match can be made. Otherwise Kingfisher
+    alone fails, and Gitleaks' result is untouched.
+    """
+    by_name = {result["name"]: result for result in results}
+    planned = {component["name"]: component for component in plan["components"]}
+    kingfisher, gitleaks = by_name["kingfisher"], by_name.get("gitleaks")
+    if kingfisher["status"] != "complete":
+        return total_findings, metadata_bytes
+
+    def unavailable(code):
+        kingfisher.update(status="failed", diagnostic_code=code, findings=[])
+        return total_findings, metadata_bytes
+
+    digests = getattr(gitleaks_scanner, "value_digests", None)
+    if (gitleaks is None or gitleaks["status"] != "complete" or digests is None
+            or len(digests) != len(gitleaks["findings"])
+            or planned["gitleaks"]["mode"] != planned["kingfisher"]["mode"]
+            or planned["gitleaks"]["covered_paths"] != planned["kingfisher"]["covered_paths"]):
+        return unavailable("comparison_unavailable")
+    annotated, only = secret_match.match(gitleaks["findings"], digests, rows)
+    before, after, added = (_finding_sizes(gitleaks["findings"]), _finding_sizes(annotated),
+                            _finding_sizes(only))
+    if before is None or after is None or added is None:
+        return unavailable("metadata_limit_exceeded")
+    if planned["kingfisher"]["mode"] == "partial" and any(
+            not _finding_in_component_scope(finding, planned["kingfisher"]) for finding in only):
+        return unavailable("finding_scope_mismatch")
+    if _duplicate_findings(only):
+        return unavailable("duplicate_finding")
+    if total_findings + len(only) > plan["limits"]["max_findings"]:
+        return unavailable("findings_limit_exceeded")
+    metadata = metadata_bytes - sum(before) + sum(after) + sum(added)
+    if metadata > MAX_FINDINGS_METADATA_BYTES:
+        return unavailable("metadata_limit_exceeded")
+    gitleaks["findings"], kingfisher["findings"] = annotated, only
+    return total_findings + len(only), metadata
 
 
 def _result_invalid() -> None:
@@ -828,7 +907,8 @@ def validate_result_envelope(
             "components",
             "result_digest",
         }
-        | ({"component_metrics"} if isinstance(envelope, dict) and "component_metrics" in envelope else set()),
+        | ({"component_metrics"} if isinstance(envelope, dict) and "component_metrics" in envelope else set())
+        | ({"detector_versions"} if isinstance(envelope, dict) and "detector_versions" in envelope else set()),
         "result_envelope_invalid",
     )
     if result["schema_version"] != RESULT_VERSION:
@@ -836,6 +916,14 @@ def validate_result_envelope(
     plan = validate_scan_plan(plan)
     if "component_metrics" in result:
         _validate_component_metrics(result["component_metrics"], plan)
+    planned_names = {component["name"] for component in plan["components"]}
+    if "detector_versions" in result:
+        versions = result["detector_versions"]
+        if ("kingfisher" not in planned_names or not isinstance(versions, dict)
+                or not set(versions) <= planned_names & {"gitleaks", "kingfisher"}
+                or any(not isinstance(value, str) or not _VERSION_VALUE.fullmatch(value)
+                       for value in versions.values())):
+            _result_invalid()
     if (
         result["observed_head_sha"] != plan["source"]["head_sha"]
         or result["plan_digest"] != plan["plan_digest"]

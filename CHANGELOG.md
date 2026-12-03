@@ -1,19 +1,18 @@
 ## Unreleased
 
-A hosted scan plan can list a `kingfisher` component, which runs Kingfisher
-offline beside Gitleaks in the private deep secret scanning image (M068 S02).
-Nothing changes without that component: the public image has no Kingfisher,
-and the CLI never runs it. With it, Gitleaks also writes an unredacted report
-to a private temporary directory, and both tools' values become per-scan HMAC
-digests in memory before the reports are deleted. An occurrence both tools
-report at the same path and line with the same value keeps its Gitleaks
-finding, which gains `detector_sources`. Kingfisher-only findings from
-provider-specific rules are reported under the `kingfisher` component with
-`kingfisher:`-prefixed rule identities, numbered by position when one rule
-reports several values on a line, and marked `"assessment": "not_assessed"`.
-A Kingfisher failure fails only that component, and a comparison that can't
-be made is reported as `comparison_unavailable`. The result envelope then
-carries `detector_versions`.
+The scanner package adds the pieces that run Kingfisher beside Gitleaks in
+the private deep secret scanning image (M068 S02). Nothing calls them yet:
+`ExternalScannerManager` never creates the Kingfisher wrapper, so the CLI and
+the public image are unchanged, and the platform's hosted program wires them
+in behind a staging-only flag. `KingfisherScanner` runs Kingfisher offline
+and returns locations and per-scan HMAC digests of its values. Given the same
+digester, the Gitleaks wrapper's current-tree scan also takes an unredacted
+run into a private temporary directory and keeps only each finding's value
+digest. `secret_match.match` then makes an occurrence both tools report at
+the same path, line and value one Gitleaks finding with `detector_sources`,
+and keeps Kingfisher-only findings from provider-specific rules, marked
+`"assessment": "not_assessed"`, under `kingfisher:`-prefixed identities that
+are numbered by position when one rule reports several values on a line.
 
 ## [2.2.1] - 2026-11-29
 

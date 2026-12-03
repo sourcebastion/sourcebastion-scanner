@@ -880,11 +880,12 @@ class GitleaksScanner(ScannerWrapper):
 class KingfisherScanner(ScannerWrapper):
     """Kingfisher beside Gitleaks, in the private deep secret scanning image (M068 S02).
 
-    Only a hosted scan plan that lists the ``kingfisher`` component creates
-    this wrapper, so the CLI and the public image never run it. It always runs
-    offline: no validation and no update check. It returns locations and value
-    digests, not findings. The scan contract matches them with Gitleaks'
-    findings once both components finish.
+    ``ExternalScannerManager`` never creates this wrapper, so the CLI and the
+    public image never run it. The platform's hosted program creates it, with
+    the digester it also gives the Gitleaks wrapper, only when staging enables
+    Kingfisher. It always runs offline: no validation and no update check. It
+    returns locations and value digests, not findings, for
+    ``secret_match.match`` to combine with Gitleaks' once both have run.
     """
 
     component_name = "kingfisher"

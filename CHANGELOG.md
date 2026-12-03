@@ -1,23 +1,18 @@
 ## Unreleased
 
-Gitleaks findings expose optional detector-reported entropy as
-`gitleaks_entropy`. The platform computes the advisory false-positive
-likelihood from detector metadata and, for hosted current-tree scans,
-the matching source snapshot (M067 S01/T02).
+## [2.2.2] - 2026-12-03
 
-The scanner package adds the pieces that run Kingfisher beside Gitleaks in
-the private deep secret scanning image (M068 S02). Nothing calls them yet:
-`ExternalScannerManager` never creates the Kingfisher wrapper, so the CLI and
-the public image are unchanged, and the platform's hosted program wires them
-in behind a staging-only flag. `KingfisherScanner` runs Kingfisher offline,
-reporting every occurrence of a value, and returns locations and per-scan HMAC digests of its values. Given the same
-digester, the Gitleaks wrapper's current-tree scan also takes an unredacted
-run into a private temporary directory and keeps only each finding's value
-digest. `secret_match.match` then makes an occurrence both tools report at
-the same path, line and value one Gitleaks finding with `detector_sources`,
-and keeps Kingfisher-only findings from provider-specific rules, marked
-`"assessment": "not_assessed"`, under `kingfisher:`-prefixed identities that
-are numbered by position when one rule reports several values on a line.
+- KICS reuses a compiled whitespace expression and applies the qualified
+  query timeout. [#258](https://github.com/sourcebastion/sourcebastion-scanner/pull/258)
+- Inventory discovery and validation accept up to 150,000 source entries.
+  [#260](https://github.com/sourcebastion/sourcebastion-scanner/pull/260)
+- Gitleaks exports optional detector-reported entropy. The platform calculates
+  advisory likelihood from detector metadata and the hosted current-tree
+  snapshot. [#256](https://github.com/sourcebastion/sourcebastion-scanner/pull/256)
+- The opt-in private hosted integration can match offline Kingfisher and
+  Gitleaks occurrences by path, line and per-scan digest. Provider-specific
+  Kingfisher-only findings are marked `not_assessed`.
+  [#257](https://github.com/sourcebastion/sourcebastion-scanner/pull/257)
 
 ## [2.2.1] - 2026-11-29
 

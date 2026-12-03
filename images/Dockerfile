@@ -14,6 +14,22 @@ FROM ${PYTHON_BASE} AS python-base
 
 FROM ${KICS_BASE} AS kics
 
+FROM docker.io/library/golang@sha256:2a0ba12e116687098780d3ce700f9ce3cb340783779646aafbabed748fa6677c AS kics-build
+WORKDIR /kics
+COPY images/patches/kics-precompile-leading-whitespace.patch /tmp/kics.patch
+RUN git init -q && \
+    git fetch --quiet --depth=1 https://github.com/Checkmarx/kics.git e1f23cad9640f55b963f22a116b04906b8c16ac6 && \
+    git checkout -q --detach FETCH_HEAD && \
+    test "$(git rev-parse HEAD)" = e1f23cad9640f55b963f22a116b04906b8c16ac6 && \
+    git apply --whitespace=error /tmp/kics.patch
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    go test -mod=readonly -timeout 90s ./pkg/detector/... && \
+    go build -mod=readonly -trimpath -buildvcs=false \
+      -ldflags="-s -w -X github.com/Checkmarx/kics/v2/internal/constants.Version=v2.1.20 -X github.com/Checkmarx/kics/v2/internal/constants.SCMCommit=e1f23cad9640f55b963f22a116b04906b8c16ac6" \
+      -o /usr/local/bin/kics ./cmd/console
+
 # Native static helper preparation is separate from all customer source.
 FROM python-base AS inventory-go
 WORKDIR /app
@@ -67,7 +83,7 @@ COPY third-party-notices/ /usr/local/share/sourcebastion/third-party-notices/
 COPY --from=builder /opt/venv /opt/venv
 COPY --from=scanners /usr/local/bin/gitleaks /usr/local/bin/grype /usr/local/bin/opengrep /usr/local/bin/
 COPY --from=scanners /usr/local/share/sast-rules /usr/local/share/sast-rules
-COPY --from=kics /app/bin/kics /usr/local/bin/kics
+COPY --from=kics-build /usr/local/bin/kics /usr/local/bin/kics
 COPY --from=kics /app/bin/assets /usr/local/bin/assets
 COPY rules/ /app/rules/
 RUN addgroup -S sourcebastion && adduser -S -G sourcebastion sourcebastion && \

@@ -281,7 +281,7 @@ def test_environment_defaults_unknown_without_host_fallback():
         dict(swap_bytes=1),
         dict(aggregate_cpu_seconds=121.0),
         dict(pipeline_wall_seconds=151.0),
-        dict(traversal_entries=100001),
+        dict(traversal_entries=150001),
         dict(occurrences=100001),
         dict(relationships=500001),
         dict(semantic_checks=5000001),
@@ -294,6 +294,16 @@ def test_environment_defaults_unknown_without_host_fallback():
 def test_recorded_limits_cannot_raise_s01_ceilings(kwargs):
     with pytest.raises(ValidationError):
         InventoryLimits(**kwargs)
+
+
+def test_inventory_records_the_extended_source_traversal_limit():
+    from sourcebastion.inventory.inputs import Limits
+
+    assert Limits().entries == 150_000
+    assert InventoryLimits().traversal_entries == Limits().entries
+    old_inventory = inventory(limits=InventoryLimits(traversal_entries=100_000))
+    stored = canonical_bytes(old_inventory)
+    assert Inventory.model_validate_json(stored).limits.traversal_entries == 100_000
 
 
 def test_serialization_is_deterministic_and_budget_refusal_is_not_truncation():

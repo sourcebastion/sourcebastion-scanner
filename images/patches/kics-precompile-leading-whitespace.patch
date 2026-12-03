@@ -1,0 +1,23 @@
+diff --git a/pkg/detector/helper.go b/pkg/detector/helper.go
+index ad0d7c6..4733d9a 100644
+--- a/pkg/detector/helper.go
++++ b/pkg/detector/helper.go
+@@ -18,6 +18,8 @@ var (
+ 	nameRegexDocker = regexp.MustCompile(`{{(.*?)}}`)
+ )
+ 
++var leadingWhitespaceRegex = regexp.MustCompile(`^\s+`)
++
+ const (
+ 	namePartsLength  = 3
+ 	valuePartsLength = 2
+@@ -272,8 +274,7 @@ func (d *DefaultDetectLineResponse) DetectCurrentLine(str1, str2 string, recurse
+ }
+ 
+ func checkLine(str1, str2 string, distances map[int]int, line string, i int) map[int]int {
+-	regex := regexp.MustCompile(`^\s+`)
+-	line = regex.ReplaceAllString(line, "")
++	line = leadingWhitespaceRegex.ReplaceAllString(line, "")
+ 	if str1 != "" && str2 != "" && strings.Contains(line, str1) {
+ 		restLine := line[strings.Index(line, str1)+len(str1):]
+ 		if strings.Contains(restLine, str2) {

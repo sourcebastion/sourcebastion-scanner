@@ -23,6 +23,7 @@ from sourcebastion.schema import compute_finding_id
 
 logger = logging.getLogger(__name__)
 MAX_SCANNER_CONCURRENCY = 10
+KICS_QUERY_TIMEOUT_SECONDS = 300
 
 
 def _semgrep_source_languages(path: str) -> tuple[bool, bool]:
@@ -1590,7 +1591,8 @@ class KicsScanner(ScannerWrapper):
                     "kics", "scan", "-p", path,
                     "-q", str(assets_path / "queries"),
                     "-b", str(assets_path / "libraries"),
-                    "-f", "json", "-o", output_dir, *exclude_flags,
+                    "-f", "json", "-o", output_dir,
+                    "--timeout", str(KICS_QUERY_TIMEOUT_SECONDS), *exclude_flags,
                 ],
                 capture_output=True,
                 text=True,

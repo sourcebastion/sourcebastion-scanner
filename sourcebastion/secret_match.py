@@ -54,15 +54,20 @@ def rule_family(rule: str) -> str:
 
 
 class ValueDigester:
-    """Digests values under a key that exists only for one scan."""
+    """Digests values under a key that exists only for one scan.
+
+    The value is hashed exactly as the detector reported it. Normalizing it,
+    even by trimming whitespace, would make distinct values one occurrence and
+    drop a Kingfisher-only finding.
+    """
 
     def __init__(self) -> None:
         self._key = secrets.token_bytes(32)
 
     def __call__(self, value: Any) -> Optional[bytes]:
-        if not isinstance(value, str) or not value.strip():
+        if not isinstance(value, str) or not value:
             return None
-        return hmac.new(self._key, value.strip().encode("utf-8", "surrogatepass"), hashlib.sha256).digest()
+        return hmac.new(self._key, value.encode("utf-8", "surrogatepass"), hashlib.sha256).digest()
 
 
 @dataclass(frozen=True)

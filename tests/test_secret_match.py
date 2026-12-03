@@ -48,6 +48,17 @@ def test_two_values_on_one_line_stay_two_findings():
     assert [finding["rule_id"] for finding in only] == ["kingfisher:brave-search-api-key"]
 
 
+
+def test_values_that_differ_only_in_whitespace_are_distinct():
+    """Each detector's value is hashed exactly: trimming made these one occurrence."""
+    digest, secret = ValueDigester(), value()
+    assert digest(secret) != digest(secret + " ") and digest(secret) != digest(" " + secret)
+    annotated, only = match([gitleaks_finding("app.py", 3)], [digest(secret + " ")],
+                            [KingfisherRow("brave-search-api-key", "app.py", 3, 8, digest(secret))])
+    assert annotated[0]["detector_sources"] == ["gitleaks"]
+    assert [finding["rule_id"] for finding in only] == ["kingfisher:brave-search-api-key"]
+    assert digest("") is None and digest(None) is None
+
 def test_two_kingfisher_only_values_of_one_rule_on_one_line_get_distinct_stable_identities():
     def rows(digest):
         return [KingfisherRow("twitter-api-key", "a.py", 2, column, digest(value())) for column in (50, 7)]

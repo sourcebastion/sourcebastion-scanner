@@ -122,6 +122,12 @@ def recover(inventory, artifact, raw, *, consumer, deadline, check):
     passing the report. This function cannot infer those facts from JSON.
     Failure leaves the original Inventory and generated Artifact intact.
     """
+    return _recover(inventory, artifact, raw, consumer=consumer, deadline=deadline, check=check, reexport=True)
+
+
+def _recover(inventory, artifact, raw, *, consumer, deadline, check, reexport):
+    # Only a controller retaining its own completed export can skip re-export.
+    # Callers supplying an artifact use recover(), which verifies the full artifact.
     if not isinstance(inventory, Inventory) or type(artifact) is not Artifact or not callable(check):
         raise TypeError("controller-bound-inventory-artifact-and-ledger-required")
     if type(deadline) not in (int, float) or not math.isfinite(deadline):
@@ -134,12 +140,10 @@ def recover(inventory, artifact, raw, *, consumer, deadline, check):
 
     guard()
     consumer = Consumer.model_validate(consumer)
-    # Re-export rather than trust a forgeable dataclass digest/count receipt.
-    expected = export(inventory, deadline=deadline, check=check)
-    if artifact != expected:
+    if reexport and artifact != export(inventory, deadline=deadline, check=check):
         raise ValueError("matching-artifact-canonical-binding-mismatch")
     canonical = canonical_bytes(inventory)
-    if _sha(canonical) != expected.inventory_sha256:
+    if _sha(canonical) != artifact.inventory_sha256:
         raise ValueError("changed-matching-canonical-inventory")
     value = json.loads(canonical)
     limits = inventory.limits
@@ -208,9 +212,9 @@ def recover(inventory, artifact, raw, *, consumer, deadline, check):
     guard()
     identity = {
         "schema_version": VERSION,
-        "inventory_sha256": expected.inventory_sha256,
-        "sbom_sha256": expected.sha256,
-        "export_identity_sha256": expected.identity_sha256,
+        "inventory_sha256": artifact.inventory_sha256,
+        "sbom_sha256": artifact.sha256,
+        "export_identity_sha256": artifact.identity_sha256,
         "output_sha256": _sha(raw),
         "consumer": consumer.model_dump(mode="json"),
         "environment_policy": "canonical-activation-and-scopes-authoritative",
@@ -218,8 +222,8 @@ def recover(inventory, artifact, raw, *, consumer, deadline, check):
     return Recovery(
         raw,
         _sha(raw),
-        expected.inventory_sha256,
-        expected.sha256,
+        artifact.inventory_sha256,
+        artifact.sha256,
         _sha(_render(identity)),
         tuple(bindings),
         tuple(sorted(contexts.items())),

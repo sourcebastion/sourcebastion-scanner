@@ -21,7 +21,7 @@ from .consumer_runtime import ADVISORIES, RuntimeBinding, RuntimeSpec
 from .contract import Producer, canonical_bytes
 from .cyclonedx import export
 from .inputs import InputRefusal
-from .matching import Consumer, recover
+from .matching import Consumer, _recover
 from .process_capture import _capture
 from .provider import _decode
 
@@ -266,7 +266,9 @@ def _run_dependency(
                 ADVISORIES / "6/vulnerability.db"
             ):
                 raise InputRefusal("dependency-consumer-database-path-mismatch")
-            result = recover(value, artifact, raw, consumer=consumer, deadline=budget.deadline, check=tick)
+            result = _recover(
+                value, artifact, raw, consumer=consumer, deadline=budget.deadline, check=tick, reexport=False
+            )
             recovery_identity = result.identity_sha256
             recovered = {
                 "schema_version": "sourcebastion.dependency-recovery/1",

@@ -102,6 +102,12 @@ def exercise(tmp_path, monkeypatch, *, failure=None, deadline=None, cancelled=No
 
 
 def test_fixed_controller_preserves_canonical_states_and_separates_parent_authority(tmp_path, monkeypatch):
+    from sourcebastion.inventory import matching
+
+    def repeated_export(*args, **kwargs):
+        pytest.fail("the controller already owns the exact exported artifact")
+
+    monkeypatch.setattr(matching, "export", repeated_export)
     result, receipt, output, captures, deadline = exercise(tmp_path, monkeypatch)
     assert result.finalized and receipt["reason"] is None
     assert set(receipt["stages"].values()) == {"succeeded"}

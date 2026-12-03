@@ -178,6 +178,35 @@ def test_remaining_deadline_and_shared_ledger_refusals_propagate():
         emit(inventory(), check=exhausted)
 
 
+def test_export_checks_fragmented_encoding_without_changing_bytes(monkeypatch):
+    value = inventory(occurrences=(occurrence(),))
+    expected = emit(value)
+    iterencode = json.JSONEncoder.iterencode
+    fragments = 0
+    checkpoints = []
+
+    def fragment(encoder, document, _one_shot=False):
+        chunks = iterencode(encoder, document, _one_shot)
+        if _one_shot or not isinstance(document, dict) or document.get("bomFormat") != "CycloneDX":
+            yield from chunks
+            return
+        nonlocal fragments
+        for chunk in chunks:
+            for character in chunk:
+                fragments += 1
+                yield character
+
+    def check():
+        if fragments:
+            checkpoints.append(fragments)
+
+    monkeypatch.setattr(json.JSONEncoder, "iterencode", fragment)
+    assert emit(value, check=check) == expected
+    assert 1 < len(checkpoints) < fragments // 2
+    assert checkpoints[-1] == fragments
+    assert max(second - first for first, second in zip(checkpoints, checkpoints[1:])) <= 128
+
+
 @pytest.mark.parametrize("scope", ["unknown", "dev", "build", "runtime"])
 def test_source_scope_cannot_silently_become_required_runtime(scope, standard):
     value = inventory(occurrences=(occurrence(scopes=(scope,), activation="unknown"),))

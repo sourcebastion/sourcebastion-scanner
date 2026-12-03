@@ -65,13 +65,13 @@ def _bound(value, limits, deadline, check):
     # Lazy iterators avoid allocating all children before charging their nodes.
     stack, nodes = [(iter((value,)), 0)], 0
     while stack:
-        _guard(deadline, check)
         iterator, depth = stack[-1]
         try:
             item = next(iterator)
         except StopIteration:
             stack.pop()
             continue
+        _guard(deadline, check)
         nodes += 1
         if nodes > limits.export_nodes or depth > limits.export_depth:
             raise InputRefusal("sbom-export-structure-budget-exceeded")
@@ -258,15 +258,17 @@ def export(inventory, *, deadline, check):
             {"ref": key, "dependsOn": sorted(value)} for key, value in sorted(adjacency.items())
         ]
     _bound(document, limits, deadline, check)
-    chunks, size = [], 0
+    output = bytearray()
     encoder = json.JSONEncoder(sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
-    for chunk in encoder.iterencode(document):
-        _guard(deadline, check)
+    for index, chunk in enumerate(encoder.iterencode(document)):
+        # Structure was charged above. Check the live ledger at bounded
+        # intervals while writing encoder fragments, including punctuation.
+        if index % 128 == 0:
+            _guard(deadline, check)
         raw = chunk.encode()
-        size += len(raw)
-        if size > limits.sbom_bytes:
+        if len(output) + len(raw) > limits.sbom_bytes:
             raise InputRefusal("sbom-export-byte-budget-exceeded")
-        chunks.append(raw)
-    content = b"".join(chunks)
+        output.extend(raw)
+    content = bytes(output)
     _guard(deadline, check)
     return Artifact(content, _digest(content), inventory_sha, identity, omitted, omitted_edges, len(components))

@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from sourcebastion.license_expression import SPDX_LICENSE_LIST_VERSION, parse_license
 
-from .inputs import relative_path
+from .inputs import MAX_SOURCE_ENTRIES, relative_path
 
 SHA256 = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 Text = Annotated[str, Field(min_length=1, max_length=16384, pattern=r"^[^\x00-\x1f\x7f-\x9f]+$")]
@@ -621,7 +621,9 @@ class InventoryLimits(Record):
     aggregate_cpu_seconds: Annotated[float, Field(gt=0, le=120)] = 120.0
     pipeline_wall_seconds: Annotated[float, Field(gt=0, le=150)] = 150.0
     pids: Annotated[int, Field(ge=1, le=256)] = 256
-    traversal_entries: Annotated[int, Field(ge=1, le=100000)] = 100000
+    # New producers record the configured cap. Retain the historical default
+    # when decoding an older limit record with the field omitted.
+    traversal_entries: Annotated[int, Field(ge=1, le=MAX_SOURCE_ENTRIES)] = 100_000
     traversal_depth: Annotated[int, Field(ge=1, le=64)] = 64
     source_file_bytes: Annotated[int, Field(ge=1, le=2 * 1024**2)] = 2 * 1024**2
     parsed_text_bytes: Annotated[int, Field(ge=1, le=256 * 1024**2)] = 256 * 1024**2

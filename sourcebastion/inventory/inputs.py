@@ -14,6 +14,9 @@ import stat
 import time
 
 
+MAX_SOURCE_ENTRIES = 150_000
+
+
 class InputRefusal(ValueError):
     def __init__(self, reason):
         self.reason = reason
@@ -22,7 +25,7 @@ class InputRefusal(ValueError):
 
 @dataclass(frozen=True)
 class Limits:
-    entries: int = 100000
+    entries: int = MAX_SOURCE_ENTRIES
     depth: int = 64
     file_bytes: int = 2 * 1024 * 1024
     total_bytes: int = 256 * 1024 * 1024
@@ -33,7 +36,7 @@ class Limits:
             isinstance(value, bool) or not isinstance(value, int) or value < 1 or value > ceiling
             for value, ceiling in zip(
                 (self.entries, self.depth, self.file_bytes, self.total_bytes),
-                (100000, 64, 2 * 1024 * 1024, 256 * 1024 * 1024),
+                (MAX_SOURCE_ENTRIES, 64, 2 * 1024 * 1024, 256 * 1024 * 1024),
             )
         ):
             raise ValueError("invalid-input-limits")

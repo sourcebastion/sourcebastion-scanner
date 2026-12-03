@@ -1,5 +1,7 @@
 """Tests for external scanner wrappers"""
 
+from pathlib import Path
+import subprocess
 from unittest.mock import patch
 
 import pytest
@@ -89,6 +91,22 @@ class TestKicsScannerV2Fields:
         assert len(enhanced["finding_id"]) == 64
         assert enhanced["category"] == "iac"
         assert enhanced["schema_version"] == "2"
+
+    def test_kics_has_independent_query_and_component_deadlines(self, monkeypatch, tmp_path):
+        scanner = KicsScanner()
+        monkeypatch.delenv("SOURCEBASTION_SCAN_TIMEOUT_KICS", raising=False)
+        monkeypatch.setattr(scanner, "installed", lambda: True)
+        monkeypatch.setattr(scanner, "_find_assets_path", lambda: tmp_path)
+
+        def scan(command, **kwargs):
+            assert command[command.index("--timeout") + 1] == "300"
+            assert kwargs["timeout"] == 600
+            output = Path(command[command.index("-o") + 1])
+            (output / "results.json").write_text('{"queries": []}')
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        monkeypatch.setattr(subprocess, "run", scan)
+        assert scanner.scan(str(tmp_path)) == []
 
 
 class TestGrypeScannerV2Fields:

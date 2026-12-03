@@ -1,0 +1,7 @@
+SourceBastion modified Checkmarx KICS v2.1.20
+(e1f23cad9640f55b963f22a116b04906b8c16ac6).
+
+In pkg/detector/helper.go, checkLine uses a precompiled leading-whitespace
+regular expression. The expression and matching behavior are unchanged.
+The patch is images/patches/kics-precompile-leading-whitespace.patch
+in the sourcebastion/sourcebastion-scanner source repository.

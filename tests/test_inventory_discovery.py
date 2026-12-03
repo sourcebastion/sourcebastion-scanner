@@ -167,7 +167,7 @@ def test_invalid_configuration_cannot_expand_authority(kwargs):
 @pytest.mark.parametrize(
     "kwargs",
     [
-        dict(entries=100001),
+        dict(entries=150001),
         dict(depth=65),
         dict(file_bytes=2097153),
         dict(total_bytes=268435457),

@@ -98,6 +98,18 @@
       ]
     },
     {
+      "id": "kics-2.1.20",
+      "license": "Apache-2.0",
+      "source_url": "https://codeload.github.com/Checkmarx/kics/tar.gz/e1f23cad9640f55b963f22a116b04906b8c16ac6",
+      "source_sha256": "3644fc809163a502d358fdeb7d77c7a179d7284597d72eed6ba043c5192f59ee",
+      "build_reference": "https://github.com/Checkmarx/kics/tree/e1f23cad9640f55b963f22a116b04906b8c16ac6",
+      "license_files": {
+        "LICENSE": "43070e2d4e532684de521b885f385d0841030efa2b1a20bafb76133a5e1379c1",
+        "MODIFICATIONS": "b664ea3aed91318ef4b6ba910b9706de43db93194f93135a3961bf717ba5e01d"
+      },
+      "native_sha256": []
+    },
+    {
       "id": "libev-4.33",
       "license": "BSD-2-Clause",
       "source_url": "https://dist.schmorp.de/libev/Attic/libev-4.33.tar.gz",

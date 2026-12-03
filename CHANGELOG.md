@@ -1,5 +1,10 @@
 ## Unreleased
 
+Gitleaks findings expose optional detector-reported entropy as
+`gitleaks_entropy`. The platform computes the advisory false-positive
+likelihood from detector metadata and, for hosted current-tree scans,
+the matching source snapshot (M067 S01/T02).
+
 The scanner package adds the pieces that run Kingfisher beside Gitleaks in
 the private deep secret scanning image (M068 S02). Nothing calls them yet:
 `ExternalScannerManager` never creates the Kingfisher wrapper, so the CLI and

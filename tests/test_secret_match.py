@@ -219,9 +219,17 @@ def test_gitleaks_digests_each_finding_only_when_asked_and_keeps_its_findings(tm
     digest = ValueDigester()
     scanner, calls = _gitleaks(monkeypatch, rows)
     scanner.value_digester = digest
+    redacted_matches = []
+
+    def observe(_root, matches, _findings, *, scan_started_ns):
+        assert scan_started_ns is not None
+        redacted_matches.extend(match["Secret"] for match in matches)
+
+    scanner.redacted_report_observer = observe
     findings = scanner.scan_current_tree(str(tmp_path))
     assert findings == expected
     assert scanner.value_digests == [digest(first), digest(second)]
+    assert redacted_matches == ["REDACTED", "REDACTED"]
     assert [kind for kind, _ in calls] == ["redacted", "unredacted"]
     unredacted = calls[1][1]
     assert not unredacted.exists() and not unredacted.parent.exists()

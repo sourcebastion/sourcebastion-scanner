@@ -20,7 +20,6 @@ from typing import List, Dict, Any, Iterator, Optional, Tuple
 from abc import ABC, abstractmethod
 from sourcebastion import source_profile
 from sourcebastion.schema import compute_finding_id
-from sourcebastion.secret_likelihood import gitleaks_benign_codes, gitleaks_likelihood_code
 from sourcebastion.secret_match import parse_kingfisher
 
 logger = logging.getLogger(__name__)
@@ -585,6 +584,9 @@ class GitleaksScanner(ScannerWrapper):
     """Wrapper for gitleaks secrets detection"""
 
     component_name = "gitleaks"
+    # Trusted in-process consumers can observe redacted current-tree matches
+    # while the corresponding read-only source snapshot is still available.
+    redacted_report_observer = None
     # Set for one hosted scan whose plan includes Kingfisher (M068 D13). Each
     # current-tree finding then gets its value's digest, in finding order, in
     # value_digests, or None for all of them when the values can't be read.
@@ -764,6 +766,7 @@ class GitleaksScanner(ScannerWrapper):
         ignore_path: Optional[str],
     ) -> Tuple[List[Dict[str, Any]], str]:
         """Run either the legacy Git-history scan or bounded current-tree scan."""
+        self.value_digests = None
         if not self.installed():
             self._fail("not_installed")
         
@@ -800,7 +803,8 @@ class GitleaksScanner(ScannerWrapper):
                     "json",
                     "--redact",
                 ]
-            scan_started_ns = time.time_ns()
+            observer = self.redacted_report_observer if current_tree else None
+            scan_started_ns = time.time_ns() if observer is not None else None
             result = subprocess.run(
                 command,
                 capture_output=True,
@@ -830,17 +834,16 @@ class GitleaksScanner(ScannerWrapper):
             if not isinstance(data, list):
                 self._fail("invalid_output")
             
-            observed = []
+            issues = []
+            digest_values = current_tree and self.value_digester is not None
+            observations = []
             for match in data:
                 finding_path = match.get("File", "unknown")
                 if current_tree:
                     finding_path = _scoped_result_path(finding_path, Path(path))
-                observed.append((finding_path, match))
-            benign = gitleaks_benign_codes(path, observed, scan_started_ns=scan_started_ns) if current_tree else {}
-            if current_tree and self.value_digester is not None:
-                self.value_digests = self._digest_values(path, config_path, ignore_path, observed)
-            issues = []
-            for index, (finding_path, match) in enumerate(observed):
+                if digest_values:
+                    observations.append((finding_path, match))
+                entropy = match.get("Entropy")
                 finding = {
                     "type": "Secrets",
                     "rule_id": match.get("RuleID", "exposed-secret"),
@@ -850,15 +853,16 @@ class GitleaksScanner(ScannerWrapper):
                     "line": match.get("StartLine", 1),
                     "severity": "critical",
                     "scanner": "gitleaks",
+                    "gitleaks_entropy": entropy if type(entropy) in (int, float) and 0 <= entropy <= 8 else None,
                 }
                 finding = self._add_v2_fields(finding, "hardcoded-secret")
-                annotation = benign.get(index) or gitleaks_likelihood_code(
-                    match.get("RuleID"), finding_path, match.get("Entropy")
-                )
-                if annotation is not None:
-                    finding["secret_likelihood"] = annotation
                 finding = self._add_ai_remediation_fields(finding, match)
                 issues.append(finding)
+
+            if digest_values:
+                self.value_digests = self._digest_values(path, config_path, ignore_path, observations)
+            if observer is not None:
+                observer(path, data, issues, scan_started_ns=scan_started_ns)
 
             completed = True
             return issues, raw_output_path

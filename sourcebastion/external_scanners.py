@@ -20,6 +20,7 @@ from typing import List, Dict, Any, Iterator, Optional, Tuple
 from abc import ABC, abstractmethod
 from sourcebastion import source_profile
 from sourcebastion.schema import compute_finding_id
+from sourcebastion.secret_match import parse_kingfisher
 
 logger = logging.getLogger(__name__)
 MAX_SCANNER_CONCURRENCY = 10
@@ -397,6 +398,8 @@ def _scoped_iac_tree(source_root: str, units: List[str]) -> Iterator[Path]:
 # (#54); until then this is at least tunable.
 DEFAULT_COMPONENT_TIMEOUTS = {
     "gitleaks": {"scan": 60},
+    # M068 S02: Kingfisher's median was 1.14x Gitleaks' on the S01 sample.
+    "kingfisher": {"scan": 120},
     "semgrep": {"scan": 900},
     "kics": {"scan": 600},
     "grype": {"scan": 300, "setup": 300},
@@ -407,6 +410,15 @@ DEFAULT_COMPONENT_TIMEOUTS = {
 # controlled diagnostic force a probe timeout (M066 S01/T05).
 PROBE_TIMEOUT_SECONDS = 30
 PROBE_TIMEOUT_VARIABLE = "SOURCEBASTION_PROBE_TIMEOUT_SECONDS"
+
+
+_VERSION = re.compile(r"v?(\d+\.\d+\.\d+[0-9A-Za-z.+-]{0,40})")
+
+
+def _tool_version(output: Any) -> Optional[str]:
+    """The first version number a tool prints, without any other output."""
+    found = _VERSION.search(output) if isinstance(output, str) else None
+    return found.group(1) if found else None
 
 
 def probe_timeout_seconds() -> int:
@@ -575,6 +587,12 @@ class GitleaksScanner(ScannerWrapper):
     # Trusted in-process consumers can observe redacted current-tree matches
     # while the corresponding read-only source snapshot is still available.
     redacted_report_observer = None
+    # Set for one hosted scan whose plan includes Kingfisher (M068 D13). Each
+    # current-tree finding then gets its value's digest, in finding order, in
+    # value_digests, or None for all of them when the values can't be read.
+    value_digester = None
+    value_digests: Optional[List[Optional[bytes]]] = None
+    version: Optional[str] = None
 
     def _add_ai_remediation_fields(
         self,
@@ -601,12 +619,14 @@ class GitleaksScanner(ScannerWrapper):
     def is_installed(self) -> bool:
         """Check if gitleaks is installed"""
         try:
-            subprocess.run(
+            result = subprocess.run(
                 ["gitleaks", "version"],
                 capture_output=True,
                 check=True,
+                text=True,
                 timeout=self._timeout(probe_timeout_seconds()),
             )
+            self.version = _tool_version(result.stdout)
             return True
         except subprocess.TimeoutExpired:
             self._fail("probe_timeout")
@@ -616,6 +636,42 @@ class GitleaksScanner(ScannerWrapper):
     def install_command(self) -> str:
         """Return installation command"""
         return "brew install gitleaks  # or: go install github.com/gitleaks/gitleaks/v8@latest"
+
+    def _digest_values(self, path, config_path, ignore_path, observed) -> Optional[List[Optional[bytes]]]:
+        """Digest each finding's value from a second, unredacted run (M068 D13).
+
+        The unredacted report is written to a private directory that is removed
+        before this returns, and only digests are kept. A finding the second run
+        doesn't reproduce at exactly one location gets no digest, so it can't
+        match. Any failure here returns None: it can only make Kingfisher's
+        comparison unavailable, never change Gitleaks' own findings.
+        """
+        try:
+            with tempfile.TemporaryDirectory(prefix="sourcebastion-values-") as private:
+                report = os.path.join(private, "gitleaks.json")
+                command = ["gitleaks", "dir", path, "--report-path", report, "--report-format", "json"]
+                if config_path is not None:
+                    command.extend(["--config", config_path])
+                if ignore_path is not None:
+                    command.extend(["--gitleaks-ignore-path", ignore_path])
+                result = subprocess.run(command, capture_output=True, text=True, timeout=self._budget("scan"))
+                if result.returncode not in (0, 1):
+                    return None
+                with open(report, encoding="utf-8") as handle:
+                    encoded = handle.read()
+                data = json.loads(encoded) if encoded.strip() else []
+                if not isinstance(data, list):
+                    return None
+                location = ("RuleID", "StartLine", "EndLine", "StartColumn", "EndColumn")
+                digests: Dict[tuple, Optional[bytes]] = {}
+                for match in data:
+                    key = (_scoped_result_path(match.get("File"), Path(path)),
+                           *(match.get(name) for name in location))
+                    digests[key] = None if key in digests else self.value_digester(match.get("Secret"))
+                return [digests.get((finding_path, *(match.get(name) for name in location)))
+                        for finding_path, match in observed]
+        except Exception:
+            return None
     
     def scan(self, path: str) -> List[Dict[str, Any]]:
         """Run gitleaks scan"""
@@ -710,6 +766,7 @@ class GitleaksScanner(ScannerWrapper):
         ignore_path: Optional[str],
     ) -> Tuple[List[Dict[str, Any]], str]:
         """Run either the legacy Git-history scan or bounded current-tree scan."""
+        self.value_digests = None
         if not self.installed():
             self._fail("not_installed")
         
@@ -778,10 +835,14 @@ class GitleaksScanner(ScannerWrapper):
                 self._fail("invalid_output")
             
             issues = []
+            digest_values = current_tree and self.value_digester is not None
+            observations = []
             for match in data:
                 finding_path = match.get("File", "unknown")
                 if current_tree:
                     finding_path = _scoped_result_path(finding_path, Path(path))
+                if digest_values:
+                    observations.append((finding_path, match))
                 entropy = match.get("Entropy")
                 finding = {
                     "type": "Secrets",
@@ -798,6 +859,8 @@ class GitleaksScanner(ScannerWrapper):
                 finding = self._add_ai_remediation_fields(finding, match)
                 issues.append(finding)
 
+            if digest_values:
+                self.value_digests = self._digest_values(path, config_path, ignore_path, observations)
             if observer is not None:
                 observer(path, data, issues, scan_started_ns=scan_started_ns)
 
@@ -817,6 +880,93 @@ class GitleaksScanner(ScannerWrapper):
                     os.unlink(raw_output_path)
                 except OSError:
                     pass
+
+
+class KingfisherScanner(ScannerWrapper):
+    """Kingfisher beside Gitleaks, in the private deep secret scanning image (M068 S02).
+
+    ``ExternalScannerManager`` never creates this wrapper, so the CLI and the
+    public image never run it. The platform's hosted program creates it, with
+    the digester it also gives the Gitleaks wrapper, only when staging enables
+    Kingfisher. It always runs offline: no validation and no update check. It
+    returns locations and value digests, not findings, for
+    ``secret_match.match`` to combine with Gitleaks' once both have run.
+    """
+
+    component_name = "kingfisher"
+    OK_EXIT = (0, 200)  # 200: findings were reported
+
+    def __init__(self, digester, enabled: bool = True):
+        super().__init__(enabled)
+        self.digester = digester
+        self.version: Optional[str] = None
+
+    def is_installed(self) -> bool:
+        try:
+            result = subprocess.run(
+                ["kingfisher", "--version"],
+                capture_output=True,
+                check=True,
+                text=True,
+                timeout=self._timeout(probe_timeout_seconds()),
+            )
+        except subprocess.TimeoutExpired:
+            self._fail("probe_timeout")
+        except (subprocess.CalledProcessError, FileNotFoundError):
+            return False
+        self.version = _tool_version(result.stdout)
+        return True
+
+    def install_command(self) -> str:
+        return "Kingfisher is available only in the private deep secret scanning image"
+
+    def scan(self, path: str) -> List[Dict[str, Any]]:
+        self._fail("execution_failed")  # rows, not findings: only the scan contract runs this
+
+    def scan_with_raw_output(self, path: str) -> Tuple[List[Dict[str, Any]], str]:
+        self._fail("execution_failed")
+
+    def scan_current_tree(self, source_root: str):
+        return self._rows(source_root)
+
+    def scan_paths(self, source_root: str, covered_paths: List[str]):
+        try:
+            with _scoped_source_tree(source_root, covered_paths) as scoped_root:
+                return self._rows(str(scoped_root))
+        except ScannerExecutionError:
+            raise
+        except Exception:
+            self._fail("invalid_output")
+
+    def _rows(self, root: str):
+        if not self.installed():
+            self._fail("not_installed")
+        # The report holds values, so it stays in a private directory that is
+        # removed before this returns, on every path. --no-dedup reports every
+        # occurrence: by default Kingfisher reports a repeated value at one
+        # location only, which would drop the others' Kingfisher-only findings.
+        with tempfile.TemporaryDirectory(prefix="sourcebastion-kingfisher-") as private:
+            report = os.path.join(private, "kingfisher.json")
+            command = [
+                "kingfisher", "scan", root, "--format", "json", "--output", report,
+                "--no-validate", "--no-update-check", "--git-history=none", "--no-dedup",
+            ]
+            try:
+                result = subprocess.run(command, capture_output=True, text=True, timeout=self._budget("scan"))
+            except subprocess.TimeoutExpired:
+                self._fail("scan_timeout")
+            if result.returncode not in self.OK_EXIT:
+                self._fail("execution_failed")
+            try:
+                with open(report, encoding="utf-8") as handle:
+                    encoded = handle.read()
+            except FileNotFoundError:
+                self._fail("output_missing")
+            try:
+                return parse_kingfisher(encoded, lambda value: _scoped_result_path(value, Path(root)),
+                                        self.digester)
+            except (ValueError, TypeError, AttributeError):
+                self._fail("invalid_output")
 
 
 RULES_LANGUAGE_MAP = {

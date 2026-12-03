@@ -5,6 +5,20 @@ Gitleaks findings expose optional detector-reported entropy as
 likelihood from detector metadata and, for hosted current-tree scans,
 the matching source snapshot (M067 S01/T02).
 
+The scanner package adds the pieces that run Kingfisher beside Gitleaks in
+the private deep secret scanning image (M068 S02). Nothing calls them yet:
+`ExternalScannerManager` never creates the Kingfisher wrapper, so the CLI and
+the public image are unchanged, and the platform's hosted program wires them
+in behind a staging-only flag. `KingfisherScanner` runs Kingfisher offline,
+reporting every occurrence of a value, and returns locations and per-scan HMAC digests of its values. Given the same
+digester, the Gitleaks wrapper's current-tree scan also takes an unredacted
+run into a private temporary directory and keeps only each finding's value
+digest. `secret_match.match` then makes an occurrence both tools report at
+the same path, line and value one Gitleaks finding with `detector_sources`,
+and keeps Kingfisher-only findings from provider-specific rules, marked
+`"assessment": "not_assessed"`, under `kingfisher:`-prefixed identities that
+are numbered by position when one rule reports several values on a line.
+
 ## [2.2.1] - 2026-11-29
 
 Current-tree Gitleaks findings can carry the advisory `v1:public-key` code

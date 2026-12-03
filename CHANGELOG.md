@@ -4,8 +4,8 @@ The scanner package adds the pieces that run Kingfisher beside Gitleaks in
 the private deep secret scanning image (M068 S02). Nothing calls them yet:
 `ExternalScannerManager` never creates the Kingfisher wrapper, so the CLI and
 the public image are unchanged, and the platform's hosted program wires them
-in behind a staging-only flag. `KingfisherScanner` runs Kingfisher offline
-and returns locations and per-scan HMAC digests of its values. Given the same
+in behind a staging-only flag. `KingfisherScanner` runs Kingfisher offline,
+reporting every occurrence of a value, and returns locations and per-scan HMAC digests of its values. Given the same
 digester, the Gitleaks wrapper's current-tree scan also takes an unredacted
 run into a private temporary directory and keeps only each finding's value
 digest. `secret_match.match` then makes an occurrence both tools report at

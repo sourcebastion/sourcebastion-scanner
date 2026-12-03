@@ -157,7 +157,7 @@ def test_kingfisher_runs_offline_and_removes_its_report(tmp_path, monkeypatch):
     reports = []
 
     def run(command, **_):
-        assert {"--no-validate", "--no-update-check", "--git-history=none"} <= set(command)
+        assert {"--no-validate", "--no-update-check", "--git-history=none", "--no-dedup"} <= set(command)
         report = Path(command[command.index("--output") + 1])
         reports.append(report)
         report.write_text(json.dumps({"findings": [{

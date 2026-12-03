@@ -937,12 +937,14 @@ class KingfisherScanner(ScannerWrapper):
         if not self.installed():
             self._fail("not_installed")
         # The report holds values, so it stays in a private directory that is
-        # removed before this returns, on every path.
+        # removed before this returns, on every path. --no-dedup reports every
+        # occurrence: by default Kingfisher reports a repeated value at one
+        # location only, which would drop the others' Kingfisher-only findings.
         with tempfile.TemporaryDirectory(prefix="sourcebastion-kingfisher-") as private:
             report = os.path.join(private, "kingfisher.json")
             command = [
                 "kingfisher", "scan", root, "--format", "json", "--output", report,
-                "--no-validate", "--no-update-check", "--git-history=none",
+                "--no-validate", "--no-update-check", "--git-history=none", "--no-dedup",
             ]
             try:
                 result = subprocess.run(command, capture_output=True, text=True, timeout=self._budget("scan"))

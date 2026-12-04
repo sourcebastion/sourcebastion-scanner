@@ -122,10 +122,10 @@ def recover(inventory, artifact, raw, *, consumer, deadline, check):
     passing the report. This function cannot infer those facts from JSON.
     Failure leaves the original Inventory and generated Artifact intact.
     """
-    return _recover(inventory, artifact, raw, consumer=consumer, deadline=deadline, check=check, reexport=True)
+    return _recover(inventory, artifact, raw, consumer=consumer, deadline=deadline, check=check, canonical=None)
 
 
-def _recover(inventory, artifact, raw, *, consumer, deadline, check, reexport):
+def _recover(inventory, artifact, raw, *, consumer, deadline, check, canonical):
     # Only a controller retaining its own completed export can skip re-export.
     # Callers supplying an artifact use recover(), which verifies the full artifact.
     if not isinstance(inventory, Inventory) or type(artifact) is not Artifact or not callable(check):
@@ -140,9 +140,10 @@ def _recover(inventory, artifact, raw, *, consumer, deadline, check, reexport):
 
     guard()
     consumer = Consumer.model_validate(consumer)
-    if reexport and artifact != export(inventory, deadline=deadline, check=check):
-        raise ValueError("matching-artifact-canonical-binding-mismatch")
-    canonical = canonical_bytes(inventory)
+    if canonical is None:
+        if artifact != export(inventory, deadline=deadline, check=check):
+            raise ValueError("matching-artifact-canonical-binding-mismatch")
+        canonical = canonical_bytes(inventory)
     if _sha(canonical) != artifact.inventory_sha256:
         raise ValueError("changed-matching-canonical-inventory")
     value = json.loads(canonical)

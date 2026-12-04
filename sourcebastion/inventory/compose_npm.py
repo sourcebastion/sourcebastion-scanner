@@ -97,7 +97,7 @@ def extend(state):
         application = document.application
         if application is not None and application[1] is not None:
             admitted_version = npm_selectors.evaluate(
-                [(application[1], "*")], deadline=state.source.deadline, check=state.step
+                [(application[1], "*")], deadline=state.source.deadline, check=state.step, _cache=state.npm_query_cache
             )[0]
             if admitted_version == "invalid-version":
                 application = None
@@ -154,7 +154,9 @@ def extend(state):
         for raw in document.packages:
             state.step()
             queries.append((raw.version, "*"))
-        answers = npm_selectors.evaluate(queries, deadline=state.source.deadline, check=state.step)
+        answers = npm_selectors.evaluate(
+            queries, deadline=state.source.deadline, check=state.step, _cache=state.npm_query_cache
+        )
         root_selectors = []
         for index, (raw, exact) in enumerate(declarations):
             state.step()
@@ -250,7 +252,9 @@ def extend(state):
             ordinal = len(queries)
             queries.append((child.version if child is not None else "0.0.0", selector.expression))
             root_planned.append((selector, endpoint if child is not None else None, ordinal))
-        answers = npm_selectors.evaluate(queries, deadline=state.source.deadline, check=state.step)
+        answers = npm_selectors.evaluate(
+            queries, deadline=state.source.deadline, check=state.step, _cache=state.npm_query_cache
+        )
         direct, direct_ranges, adjacent = set(), defaultdict(set), defaultdict(set)
         for selector, endpoint, ordinal in root_planned:
             state.step()

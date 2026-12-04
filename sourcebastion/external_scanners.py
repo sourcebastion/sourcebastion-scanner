@@ -25,6 +25,11 @@ from sourcebastion.secret_match import parse_kingfisher
 logger = logging.getLogger(__name__)
 MAX_SCANNER_CONCURRENCY = 10
 KICS_QUERY_TIMEOUT_SECONDS = 300
+OPENGREP_SHARD_TARGET_BYTES = 320 * 1024**2
+OPENGREP_MAX_SHARDS = 24
+# Bound command arguments independently of the operating system's exec limit.
+OPENGREP_MAX_INCLUDE_BYTES = 48 * 1024
+OPENGREP_LITERAL_PREFIX = re.compile(r"[A-Za-z0-9_./+ -]+")
 
 
 def _semgrep_source_languages(path: str) -> tuple[bool, bool]:
@@ -1180,66 +1185,147 @@ class SemgrepScanner(ScannerWrapper):
         except Exception:
             self._fail("invalid_output")
 
+    def _scan_arguments(self, path: str, shard_prefixes: tuple[str, ...] | None) -> list[str]:
+        # Root-anchored include globs are generated from literal path prefixes.
+        # Preserve ordinary target selection and resource defaults otherwise.
+        includes = []
+        if shard_prefixes is not None:
+            for prefix in shard_prefixes:
+                if (not isinstance(prefix, str) or not OPENGREP_LITERAL_PREFIX.fullmatch(prefix)
+                        or any(part in ("", ".", "..") for part in prefix.split("/"))):
+                    self._fail("invalid_output")
+                includes.append(f"--include=/{prefix}")
+            if sum(len(flag) + 1 for flag in includes) > OPENGREP_MAX_INCLUDE_BYTES:
+                self._fail("invalid_output")
+            resources = ["--jobs=4", "--max-memory=1024", "--max-target-bytes=1000000"]
+        else:
+            resources = _semgrep_resource_flags()
+
+        # Select custom rules using the whole source, even when one shard only
+        # scans a subset. All shards use the same profile excludes and rules.
+        has_php, has_js = _semgrep_source_languages(path)
+        config_flags = []
+        for enabled, rules in (
+            (has_php, Path(__file__).parent.parent / "custom-semgrep-rules.yaml"),
+            (has_js, Path(__file__).with_name("data") / "js-semgrep-rules.yaml"),
+        ):
+            if enabled and rules.exists():
+                config_flags.append(f"--config={rules}")
+                logger.info("Using custom vulnerability rules from %s", rules)
+
+        sast_rules_root = "/usr/local/share/sast-rules"
+        sast_langs = ("c", "csharp", "go", "java", "javascript", "python", "scala")
+        rules_dirs = [os.path.join(sast_rules_root, lang) for lang in sast_langs]
+        config_flags.extend(
+            f"--config={directory}" for directory in (*rules_dirs, *self.extra_rules_dirs)
+            if os.path.isdir(directory)
+        )
+        if not config_flags:
+            config_flags = [f"--config={directory}" for directory in resolve_rules_dirs(["all"])
+                            if os.path.isdir(directory)]
+        if not config_flags:
+            logger.error("OpenGrep requires local rules. Use the scanner image or select a local rule pack.")
+            self._fail("execution_failed")
+
+        return ["opengrep", "scan", *config_flags, *resources, *_semgrep_profile_excludes(), *includes]
+
+    def list_shard_targets(self, path: str, prefixes: tuple[str, ...] = ()) -> list[str]:
+        """List the engine's selected paths for a prospective shard."""
+        try:
+            root = Path(path).absolute()
+            arguments = self._scan_arguments(str(root), prefixes)
+            if not self.installed():
+                self._fail("not_installed")
+            result = subprocess.run(
+                [*arguments, "--x-ls", str(root)], capture_output=True,
+                env=self._environment(), timeout=self._budget("scan"),
+            )
+            if result.returncode != 0:
+                self._fail("execution_failed")
+            targets = set()
+            output = os.fsdecode(result.stdout).removesuffix("\n")
+            for line in output.split("\n") if output else ():
+                target = Path(line)
+                relative = target.relative_to(root)
+                if ".." in relative.parts or not relative.parts or not target.is_file():
+                    self._fail("invalid_output")
+                targets.add(relative.as_posix())
+            return sorted(targets)
+        except subprocess.TimeoutExpired:
+            self._fail("scan_timeout")
+        except ValueError:
+            self._fail("invalid_output")
+        except OSError:
+            self._fail("execution_failed")
+
+    def plan_shards(self, path: str) -> tuple[tuple[str, ...], ...]:
+        """Balance the engine's actual targets and verify the resulting partition."""
+        root = Path(path).absolute()
+        targets = set(self.list_shard_targets(str(root)))
+        weights = {}
+        for target in sorted(targets):
+            prefix = "/".join(target.split("/")[:2])
+            # Keep one whole-tree invocation if a literal filter cannot cover
+            # this checkout. In particular, never interpret a source name as
+            # an OpenGrep wildcard.
+            if not OPENGREP_LITERAL_PREFIX.fullmatch(prefix):
+                return ((),)
+            size = max((root / target).stat().st_size, 1024)
+            weights[prefix] = weights.get(prefix, 0) + size
+
+        requested = (sum(weights.values()) + OPENGREP_SHARD_TARGET_BYTES - 1) // OPENGREP_SHARD_TARGET_BYTES
+        count = min(requested, len(weights), OPENGREP_MAX_SHARDS)
+        if count < 2:
+            return ((),)
+
+        shards = [[] for _ in range(count)]
+        shard_bytes = [0] * count
+        for prefix, size in sorted(weights.items(), key=lambda item: (-item[1], item[0])):
+            index = min(range(count), key=shard_bytes.__getitem__)
+            shards[index].append(prefix)
+            shard_bytes[index] += size
+        plan = tuple(tuple(sorted(shard)) for shard in shards)
+
+        remaining = targets.copy()
+        for prefixes in plan:
+            # Each prefix is ASCII and the remaining bytes are the flag and
+            # terminator. Keep the same bound for both the probe and scan.
+            if sum(len(prefix) + len("--include=/") + 1 for prefix in prefixes) > OPENGREP_MAX_INCLUDE_BYTES:
+                return ((),)
+            selected = set(self.list_shard_targets(str(root), prefixes))
+            if not selected or not selected <= remaining:
+                return ((),)
+            remaining.difference_update(selected)
+        return plan if not remaining else ((),)
+
+    def scan_shard_with_raw_output(
+        self, path: str, prefixes: tuple[str, ...],
+    ) -> Tuple[List[Dict[str, Any]], str]:
+        """Scan one assigned shard using the qualified four-worker profile."""
+        return self._scan_with_raw_output(path, require_complete_coverage=False, shard_prefixes=prefixes)
+
     def scan_with_raw_output(
         self, path: str, *, require_complete_coverage: bool = False
     ) -> Tuple[List[Dict[str, Any]], str]:
-        """Run semgrep scan and return raw output file path"""
+        """Run semgrep scan and return raw output file path."""
+        return self._scan_with_raw_output(path, require_complete_coverage=require_complete_coverage, shard_prefixes=None)
+
+    def _scan_with_raw_output(
+        self, path: str, *, require_complete_coverage: bool, shard_prefixes: tuple[str, ...] | None,
+    ) -> Tuple[List[Dict[str, Any]], str]:
         self.scan_coverage = None
         if not self.installed():
             self._fail("not_installed")
-
-        # Create temporary file for raw output
         with tempfile.NamedTemporaryFile(mode='w+', suffix='.json', delete=False) as temp_file:
             raw_output_path = temp_file.name
         completed = False
-
         try:
-            # Both full and scoped scans use the same image's language table
-            # to select rules for the source files being scanned.
-            has_php, has_js = _semgrep_source_languages(path)
-
-            # Build config flags
-            config_flags = []
-
-            # Add custom PHP rules if PHP files exist
-            if has_php:
-                custom_rules = Path(__file__).parent.parent / "custom-semgrep-rules.yaml"
-                if custom_rules.exists():
-                    config_flags.append(f"--config={custom_rules}")
-                    logger.info(f"Using custom PHP vulnerability rules from {custom_rules}")
-
-            # Add custom JS/TS rules if JS files exist
-            if has_js:
-                js_rules = Path(__file__).with_name("data") / "js-semgrep-rules.yaml"
-                if js_rules.exists():
-                    config_flags.append(f"--config={js_rules}")
-                    logger.info(f"Using custom JavaScript/TypeScript vulnerability rules from {js_rules}")
-
-            # Load only reviewed local configs.
-            sast_rules_root = "/usr/local/share/sast-rules"
-            sast_langs = ["c", "csharp", "go", "java", "javascript", "python", "scala"]
-            for lang in sast_langs:
-                if os.path.isdir(os.path.join(sast_rules_root, lang)):
-                    config_flags.append(f"--config={os.path.join(sast_rules_root, lang)}")
-
-            for rules_dir in self.extra_rules_dirs:
-                if os.path.isdir(rules_dir):
-                    config_flags.append(f"--config={rules_dir}")
-                    logger.info(f"Using custom rule pack from {rules_dir}")
-
-            if not config_flags:
-                config_flags = [f"--config={directory}" for directory in resolve_rules_dirs(["all"])
-                                if os.path.isdir(directory)]
-            if not config_flags:
-                logger.error("OpenGrep requires local rules. Use the scanner image or select a local rule pack.")
-                self._fail("execution_failed")
-
+            arguments = self._scan_arguments(path, shard_prefixes)
             print("semgrep: scan started (engine=opengrep, rules=local)", file=sys.stderr, flush=True)
             started = time.monotonic()
             result = subprocess.run(
                 [
-                    "opengrep", "scan", *config_flags,
-                    *_semgrep_resource_flags(), *_semgrep_profile_excludes(),
+                    *arguments,
                     "--verbose", "--json", "--output", raw_output_path, path,
                 ],
                 capture_output=True,
@@ -1265,7 +1351,8 @@ class SemgrepScanner(ScannerWrapper):
                     print(f"semgrep: diagnostic={category}", file=sys.stderr, flush=True)
             # OpenGrep also uses exit 2 for a file-scoped AST builder error.
             # Require a report that can account for that exit below.
-            if result.returncode not in (0, 1, 2) or (result.returncode == 2 and engine_failed):
+            if (result.returncode not in (0, 1, 2)
+                    or (engine_failed and (result.returncode == 2 or shard_prefixes is not None))):
                 self._fail("execution_failed")
 
             try:
@@ -1331,6 +1418,8 @@ class SemgrepScanner(ScannerWrapper):
                     counts[kind] = counts.get(kind, 0) + 1
                 print("semgrep: error_counts=" + json.dumps(counts, sort_keys=True),
                       file=sys.stderr, flush=True)
+                if shard_prefixes is not None and counts.get("OutOfMemory"):
+                    self._fail("execution_failed")
             ast_error_paths = set()
             for error in errors:
                 level = error.get("level")

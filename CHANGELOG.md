@@ -3,6 +3,10 @@
 ## [2.2.3] - 2026-12-03
 
 - Reduce repeated work in hosted dependency inventory. CycloneDX serialization checks the shared ledger at bounded intervals. The dependency controller reuses the SBOM it already produced when recovering Grype matches.
+- Reuse identical npm version and selector comparisons across npm, pnpm, and
+  Yarn within each inventory. Reuse the same inventory bytes for export and
+  matching while preserving the source, coverage, and work budget checks.
+  [#263](https://github.com/sourcebastion/sourcebastion-scanner/pull/263)
 
 ## [2.2.2] - 2026-12-03
 

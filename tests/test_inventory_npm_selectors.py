@@ -106,6 +106,31 @@ def test_deadline_and_shared_ledger_are_preserved(monkeypatch):
     assert calls == 4
 
 
+def test_composition_cache_reuses_pairs_without_skipping_request_checks(monkeypatch):
+    batches = []
+
+    def evaluate_pending(pending, deadline, check):
+        batches.append(tuple(pending))
+        return ["match" if selector == "*" else "nonmatch" for version, selector in pending]
+
+    monkeypatch.setattr(npm_selectors, "_evaluate_pending", evaluate_pending)
+    cache = {}
+    first = ("1.2.3", "*")
+    second = ("1.2.3", "^2")
+    deadline = time.monotonic() + 20
+    assert npm_selectors.evaluate([first, second, first], deadline=deadline, check=lambda: None, _cache=cache) == (
+        "match", "nonmatch", "match"
+    )
+    assert npm_selectors.evaluate([second, first], deadline=deadline, check=lambda: None, _cache=cache) == (
+        "nonmatch", "match"
+    )
+    assert batches == [(first, second)]
+    with pytest.raises(InputRefusal, match="invalid-npm-selector-text"):
+        npm_selectors.evaluate([first, ("1.2.3", "\n")], deadline=deadline, check=lambda: None, _cache=cache)
+    with pytest.raises(InputRefusal, match="deadline"):
+        npm_selectors.evaluate([first], deadline=time.monotonic() - 1, check=lambda: None, _cache=cache)
+
+
 def test_failing_or_missing_runtime_returns_only_fixed_diagnostic(monkeypatch):
     for failure in [OSError("customer-token"), subprocess.TimeoutExpired("private-customer-command", 1)]:
 

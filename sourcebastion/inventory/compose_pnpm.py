@@ -77,6 +77,7 @@ def extend(state):
                 [(value.version, "*") for value in document.packages],
                 deadline=state.source.deadline,
                 check=state.step,
+                _cache=state.npm_query_cache,
             )
             packages = {}
             for raw, answer in zip(document.packages, answers):
@@ -211,7 +212,9 @@ def extend(state):
                     child = packages.get(target)
                     queries.append((child.version if child else "0.0.0", reference.declared_range or ""))
                     selections.append((reference, target, child))
-                answers = npm_selectors.evaluate(queries, deadline=state.source.deadline, check=state.step)
+                answers = npm_selectors.evaluate(
+                    queries, deadline=state.source.deadline, check=state.step, _cache=state.npm_query_cache
+                )
                 direct, scopes_by_key, ranges_by_key = set(), defaultdict(set), defaultdict(set)
                 for (reference, target, child), answer in zip(selections, answers):
                     state.step()

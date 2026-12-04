@@ -532,6 +532,7 @@ def _compose(
         # customer config can supply code or an arbitrary parser callback.
         extra = SimpleNamespace(
             source=source,
+            npm_query_cache={},
             result=result,
             limits=limits,
             environment=environment,

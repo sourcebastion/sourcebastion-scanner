@@ -207,6 +207,19 @@ def test_export_checks_fragmented_encoding_without_changing_bytes(monkeypatch):
     assert max(second - first for first, second in zip(checkpoints, checkpoints[1:])) <= 128
 
 
+def test_export_can_batch_structure_checks_without_changing_the_charge():
+    value = inventory(occurrences=(occurrence(),))
+    serial = []
+    batched = []
+
+    original = emit(value, check=lambda: serial.append(1))
+    actual = emit(value, check=lambda: batched.append(1), charge=batched.append)
+    assert actual == original
+    assert sum(batched) == sum(serial)
+    assert 1 < max(batched) <= 128
+    assert len(batched) < len(serial)
+
+
 @pytest.mark.parametrize("scope", ["unknown", "dev", "build", "runtime"])
 def test_source_scope_cannot_silently_become_required_runtime(scope, standard):
     value = inventory(occurrences=(occurrence(scopes=(scope,), activation="unknown"),))

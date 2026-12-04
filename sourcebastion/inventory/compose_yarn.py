@@ -71,7 +71,9 @@ def extend(state):
                 if len(queries) > 100000:
                     raise InputRefusal("yarn-selector-input-budget-exceeded")
             ordinals.append((raw, version_query, aliases))
-        answers = npm_selectors.evaluate(queries, deadline=state.source.deadline, check=state.step)
+        answers = npm_selectors.evaluate(
+            queries, deadline=state.source.deadline, check=state.step, _cache=state.npm_query_cache
+        )
         packages = {}
         alias_owners = defaultdict(set)
         for raw, version_ordinal, aliases in ordinals:
@@ -119,7 +121,9 @@ def extend(state):
                 )
                 queries.append((child.version if child else "0.0.0", reference.expression))
                 planned.append((parent, reference, target, reason, len(queries) - 1))
-        answers = npm_selectors.evaluate(queries, deadline=state.source.deadline, check=state.step)
+        answers = npm_selectors.evaluate(
+            queries, deadline=state.source.deadline, check=state.step, _cache=state.npm_query_cache
+        )
         occurrences = {}
         for key, raw in packages.items():
             state.step()

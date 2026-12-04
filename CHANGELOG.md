@@ -1,5 +1,14 @@
 ## Unreleased
 
+## [2.2.4] - 2026-12-04
+
+- Add OpenGrep target discovery and shard planning for the hosted
+  executor. It verifies that every selected target belongs to one shard.
+  The hosted shard profile uses four workers and a 1,024 MiB per-rule
+  cap, and fails on an engine memory error. Existing CLI scans retain
+  their resource settings.
+  [#264](https://github.com/sourcebastion/sourcebastion-scanner/pull/264)
+
 ## [2.2.3] - 2026-12-03
 
 - Reduce repeated work in hosted dependency inventory. CycloneDX serialization checks the shared ledger at bounded intervals. The dependency controller reuses the SBOM it already produced when recovering Grype matches.

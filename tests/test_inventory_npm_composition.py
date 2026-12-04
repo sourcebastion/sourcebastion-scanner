@@ -11,7 +11,7 @@ from sourcebastion.inventory.compose_source import compose_source
 from sourcebastion.inventory.contract import Inventory, InventoryLimits, Producer, canonical_bytes
 from sourcebastion.inventory.inputs import Source, InputRefusal
 from sourcebastion.inventory.registry import DiscoveryConfig, REGISTRY_SHA256
-from sourcebastion.inventory import npm_sources
+from sourcebastion.inventory import npm_selectors, npm_sources
 
 SHA = "a" * 64
 
@@ -71,6 +71,25 @@ def test_explicit_paired_application_and_lock_edges(tmp_path):
     assert result.coverage.graph == "partial" and not result.installed_environments
     assert all(r.activation == "unknown" and r.installed_environment_id is None for r in result.occurrences)
     assert canonical_bytes(result) == canonical_bytes(run(tmp_path))
+
+
+def test_repeated_application_version_keeps_separate_source_evidence(tmp_path, monkeypatch):
+    write(tmp_path, {
+        "first/package.json": {"name": "first", "version": "1.2.3"},
+        "second/package.json": {"name": "second", "version": "1.2.3"},
+    })
+    probes = []
+
+    def evaluate(queries, deadline, check):
+        probes.extend(queries)
+        return ("match",) * len(queries)
+
+    monkeypatch.setattr(npm_selectors, "_evaluate_pending", evaluate)
+    for _ in range(2):
+        inventory = run(tmp_path)
+        assert {row.name for row in inventory.applications} == {"first", "second"}
+        assert len(inventory.roots) == 2
+    assert probes == [("1.2.3", "*"), ("1.2.3", "*")]
 
 
 def test_same_name_nested_versions_select_nearest_path_not_name(tmp_path):

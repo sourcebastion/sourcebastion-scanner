@@ -17,6 +17,8 @@ from .inputs import InputRefusal, relative_path
 VERSION = "sourcebastion.npm-selectors/1"
 RESULTS = frozenset({"match", "nonmatch", "invalid-version", "invalid-range"})
 MAX_BYTES = 64 * 1024 * 1024
+MAX_CACHED_PAIRS = 4096
+MAX_CACHED_PAIR_LENGTH = 512
 
 
 def _refuse(reason):
@@ -37,7 +39,7 @@ def verify_vendor():
     return hashlib.sha256(raw).hexdigest()
 
 
-def evaluate(queries, *, deadline, check):
+def evaluate(queries, *, deadline, check, _cache=None):
     """Return one result per supplied pair; no version selection or resolution.
 
     Callers prove candidate identities and source contexts. An answer is only
@@ -51,7 +53,7 @@ def evaluate(queries, *, deadline, check):
     remaining = deadline - time.monotonic()
     if not 0 < remaining <= 150:
         _refuse("npm-selector-deadline-exceeded")
-    size = 0
+    size, pairs = 0, []
     for pair in queries:
         check()
         if type(pair) not in {list, tuple} or len(pair) != 2:
@@ -67,11 +69,34 @@ def evaluate(queries, *, deadline, check):
         size += 32 + 12 * (len(version) + len(selector))
         if size > MAX_BYTES:
             _refuse("npm-selector-input-budget-exceeded")
-    verify_vendor()
+        pairs.append((version, selector))
+    pending = pairs if _cache is None else list(dict.fromkeys(pair for pair in pairs if pair not in _cache))
+    if pending or _cache is None:
+        verify_vendor()
     check()
-    if not queries:
-        return ()
-    data = json.dumps({"schema_version": VERSION, "queries": queries}, separators=(",", ":"), allow_nan=False).encode()
+    values = _evaluate_pending(pending, deadline, check) if pending else ()
+    if _cache is not None:
+        new_results = dict(zip(pending, values))
+        values = (_cache[pair] if pair in _cache else new_results[pair] for pair in pairs)
+    results = []
+    for value in values:
+        check()
+        if type(value) is not str or value not in RESULTS:
+            _refuse("invalid-npm-selector-response")
+        results.append(value)
+    if time.monotonic() > deadline:
+        _refuse("npm-selector-deadline-exceeded")
+    if _cache is not None:
+        for (version, selector), value in new_results.items():
+            if len(_cache) >= MAX_CACHED_PAIRS:
+                break
+            if len(version) + len(selector) <= MAX_CACHED_PAIR_LENGTH:
+                _cache[(version, selector)] = value
+    return tuple(results)
+
+
+def _evaluate_pending(pending, deadline, check):
+    data = json.dumps({"schema_version": VERSION, "queries": pending}, separators=(",", ":"), allow_nan=False).encode()
     if len(data) > MAX_BYTES:
         _refuse("npm-selector-input-budget-exceeded")
     remaining = deadline - time.monotonic()
@@ -106,17 +131,11 @@ def evaluate(queries, *, deadline, check):
             set(response) != {"schema_version", "results"}
             or response["schema_version"] != "sourcebastion.npm-selector-results/1"
             or type(values) is not list
-            or len(values) != len(queries)
+            or len(values) != len(pending)
         ):
             _refuse("invalid-npm-selector-response")
-        for value in values:
-            check()
-            if type(value) is not str or value not in RESULTS:
-                _refuse("invalid-npm-selector-response")
+        return values
     except InputRefusal:
         raise
     except (ValueError, KeyError, TypeError):
         _refuse("invalid-npm-selector-response")
-    if time.monotonic() > deadline:
-        _refuse("npm-selector-deadline-exceeded")
-    return tuple(values)

@@ -102,13 +102,24 @@ def exercise(tmp_path, monkeypatch, *, failure=None, deadline=None, cancelled=No
 
 
 def test_fixed_controller_preserves_canonical_states_and_separates_parent_authority(tmp_path, monkeypatch):
-    from sourcebastion.inventory import matching
+    from sourcebastion.inventory import cyclonedx, matching
 
     def repeated_export(*args, **kwargs):
         pytest.fail("the controller already owns the exact exported artifact")
 
+    original = job.canonical_bytes
+    serialized = []
+
+    def serialize_once(value):
+        serialized.append(value)
+        return original(value)
+
     monkeypatch.setattr(matching, "export", repeated_export)
+    monkeypatch.setattr(cyclonedx, "canonical_bytes", repeated_export)
+    monkeypatch.setattr(matching, "canonical_bytes", repeated_export)
+    monkeypatch.setattr(job, "canonical_bytes", serialize_once)
     result, receipt, output, captures, deadline = exercise(tmp_path, monkeypatch)
+    assert len(serialized) == 1
     assert result.finalized and receipt["reason"] is None
     assert set(receipt["stages"].values()) == {"succeeded"}
     assert receipt["authority"] == "child-artifact-facts-only" and receipt["kernel_admission"] == "not_observed"

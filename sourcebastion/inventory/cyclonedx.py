@@ -50,8 +50,11 @@ def _digest(value):
     return hashlib.sha256(value).hexdigest()
 
 
-def _guard(deadline, check):
-    check()
+def _guard(deadline, check, count=None):
+    if count is None:
+        check()
+    else:
+        check(count)
     if time.monotonic() > deadline:
         raise InputRefusal("sbom-export-deadline-exceeded")
 
@@ -61,9 +64,9 @@ def _record_values(record):
         yield getattr(record, field)
 
 
-def _bound(value, limits, deadline, check):
+def _bound(value, limits, deadline, check, charge=None):
     # Lazy iterators avoid allocating all children before charging their nodes.
-    stack, nodes = [(iter((value,)), 0)], 0
+    stack, nodes, pending = [(iter((value,)), 0)], 0, 0
     while stack:
         iterator, depth = stack[-1]
         try:
@@ -71,7 +74,13 @@ def _bound(value, limits, deadline, check):
         except StopIteration:
             stack.pop()
             continue
-        _guard(deadline, check)
+        if charge is None:
+            _guard(deadline, check)
+        else:
+            pending += 1
+            if pending == 128:
+                _guard(deadline, charge, pending)
+                pending = 0
         nodes += 1
         if nodes > limits.export_nodes or depth > limits.export_depth:
             raise InputRefusal("sbom-export-structure-budget-exceeded")
@@ -104,13 +113,15 @@ def _bound(value, limits, deadline, check):
             pass
         elif item is not None and type(item) not in {bool, int}:
             raise ValueError("invalid-generated-sbom-value")
+    if pending:
+        _guard(deadline, charge, pending)
 
 
-def _properties(rows, limits, deadline, check):
+def _properties(rows, limits, deadline, check, charge=None):
     result = []
     for name, value in rows:
         _guard(deadline, check)
-        _bound(value, limits, deadline, check)
+        _bound(value, limits, deadline, check, charge)
         rendered = _json(value)
         if len(rendered) > limits.export_string_bytes:
             raise InputRefusal("sbom-export-string-budget-exceeded")
@@ -118,14 +129,20 @@ def _properties(rows, limits, deadline, check):
     return sorted(result, key=lambda row: (row["name"], row["value"]))
 
 
-def export(inventory, *, deadline, check):
+def export(inventory, *, deadline, check, charge=None):
     """Export exact canonical occurrences without rescanning or state promotion.
 
     Controller supplies a shared deadline/semantic ledger and kernel resource
     boundary. Cooperative checks alone cannot contain schema/parser CPU work.
     No executable, callback from customer config, registry or forge API is used.
     """
-    if not isinstance(inventory, Inventory) or not callable(check):
+    return _export(inventory, deadline=deadline, check=check, charge=charge, canonical=None)
+
+
+def _export(inventory, *, deadline, check, charge, canonical):
+    # The dependency controller can supply canonical bytes it serialized
+    # and retained for this exact inventory. Public callers serialize here.
+    if not isinstance(inventory, Inventory) or not callable(check) or (charge is not None and not callable(charge)):
         raise TypeError("controller-bound-inventory-and-ledger-required")
     if type(deadline) not in {int, float} or not math.isfinite(deadline):
         raise ValueError("invalid-controller-deadline")
@@ -133,8 +150,8 @@ def export(inventory, *, deadline, check):
     limits = InventoryLimits.model_validate(inventory.limits)
     # Includes preflight and strict reference/authority revalidation, before
     # copying nested objects or granting any occurrence selected-version power.
-    _bound(inventory, limits, deadline, check)
-    encoded_inventory = canonical_bytes(inventory)
+    _bound(inventory, limits, deadline, check, charge)
+    encoded_inventory = canonical_bytes(inventory) if canonical is None else canonical
     _guard(deadline, check)
     data = json.loads(encoded_inventory)
     if data["stages"]["inventory"] == "failed":
@@ -210,7 +227,7 @@ def export(inventory, *, deadline, check):
             "version": row["selected_version"],
             "purl": row["purl"],
             "evidence": {"occurrences": [occurrence]},
-            "properties": _properties(properties, limits, deadline, check),
+            "properties": _properties(properties, limits, deadline, check, charge),
         }
         if declared is not None:
             # The expression form is used even for one identifier: the pinned
@@ -249,7 +266,7 @@ def export(inventory, *, deadline, check):
         "bomFormat": "CycloneDX",
         "specVersion": SPEC,
         "version": 1,
-        "metadata": {"properties": _properties(metadata, limits, deadline, check)},
+        "metadata": {"properties": _properties(metadata, limits, deadline, check, charge)},
         "components": components,
         "compositions": [{"aggregate": "unknown"}],
     }
@@ -257,7 +274,7 @@ def export(inventory, *, deadline, check):
         document["dependencies"] = [
             {"ref": key, "dependsOn": sorted(value)} for key, value in sorted(adjacency.items())
         ]
-    _bound(document, limits, deadline, check)
+    _bound(document, limits, deadline, check, charge)
     output = bytearray()
     encoder = json.JSONEncoder(sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
     for index, chunk in enumerate(encoder.iterencode(document)):

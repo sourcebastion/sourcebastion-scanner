@@ -19,7 +19,7 @@ from .budget import PipelineBudget
 from .compose_source import compose_source
 from .consumer_runtime import ADVISORIES, RuntimeBinding, RuntimeSpec
 from .contract import Producer, canonical_bytes
-from .cyclonedx import export
+from .cyclonedx import _export
 from .inputs import InputRefusal
 from .matching import Consumer, _recover
 from .process_capture import _capture
@@ -116,8 +116,8 @@ def _run_dependency(
     store.require_source_separation(source)
     store.reserve_control()
 
-    def tick():
-        budget.check()
+    def tick(count=1):
+        budget.step(count)
         if cancelled is not None and cancelled.is_set():
             store._refusal = store._refusal or "dependency-job-cancelled"
             raise InputRefusal("dependency-job-cancelled")
@@ -243,7 +243,7 @@ def _run_dependency(
             store.put("inventory.json", canonical)
             stages[stage] = "succeeded"
             stage = "export"
-            artifact = export(value, deadline=budget.deadline, check=tick)
+            artifact = _export(value, deadline=budget.deadline, check=tick, charge=tick, canonical=canonical)
             store.put("sbom.cdx.json", artifact.content)
             stages[stage] = "succeeded"
             stage = "consumer_execution"
@@ -267,7 +267,7 @@ def _run_dependency(
             ):
                 raise InputRefusal("dependency-consumer-database-path-mismatch")
             result = _recover(
-                value, artifact, raw, consumer=consumer, deadline=budget.deadline, check=tick, reexport=False
+                value, artifact, raw, consumer=consumer, deadline=budget.deadline, check=tick, canonical=canonical
             )
             recovery_identity = result.identity_sha256
             recovered = {
@@ -291,7 +291,7 @@ def _run_dependency(
             source.validate()
             store.validate()
             tick()
-            if canonical_bytes(value) != canonical or store.read("sbom.cdx.json") != artifact.content:
+            if store.read("inventory.json") != canonical or store.read("sbom.cdx.json") != artifact.content:
                 raise InputRefusal("changed-dependency-artifacts")
             stages[stage] = "succeeded"
     except (InputRefusal, ValueError, OSError):

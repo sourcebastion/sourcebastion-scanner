@@ -1,5 +1,13 @@
 ## Unreleased
 
+## [2.2.4] - 2026-12-04
+
+### What's Changed
+* Task: M066/S02/T08 plan disjoint OpenGrep shards by target size by @jfelten in https://github.com/sourcebastion/sourcebastion-scanner/pull/264
+
+
+**Full Changelog**: https://github.com/sourcebastion/sourcebastion-scanner/compare/v2.2.3...v2.2.4
+
 ## [2.2.3] - 2026-12-03
 
 - Reduce repeated work in hosted dependency inventory. CycloneDX serialization checks the shared ledger at bounded intervals. The dependency controller reuses the SBOM it already produced when recovering Grype matches.

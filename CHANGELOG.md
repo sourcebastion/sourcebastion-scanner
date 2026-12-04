@@ -2,11 +2,12 @@
 
 ## [2.2.4] - 2026-12-04
 
-### What's Changed
-* Task: M066/S02/T08 plan disjoint OpenGrep shards by target size by @jfelten in https://github.com/sourcebastion/sourcebastion-scanner/pull/264
-
-
-**Full Changelog**: https://github.com/sourcebastion/sourcebastion-scanner/compare/v2.2.3...v2.2.4
+- Add OpenGrep target discovery and shard planning for the hosted
+  executor. It verifies that every selected target belongs to one shard.
+  The hosted shard profile uses four workers and a 1,024 MiB per-rule
+  cap, and fails on an engine memory error. Existing CLI scans retain
+  their resource settings.
+  [#264](https://github.com/sourcebastion/sourcebastion-scanner/pull/264)
 
 ## [2.2.3] - 2026-12-03
 

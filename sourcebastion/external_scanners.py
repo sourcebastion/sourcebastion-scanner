@@ -1310,14 +1310,21 @@ class SemgrepScanner(ScannerWrapper):
         """Run semgrep scan and return raw output file path."""
         return self._scan_with_raw_output(path, require_complete_coverage=require_complete_coverage, shard_prefixes=None)
 
-    def _repair_skipped_path_details(self, raw_output_path: str) -> dict:
+    def _read_opengrep_report(self, raw_output_path: str) -> dict:
+        report = Path(raw_output_path)
+        try:
+            with report.open(encoding="utf-8") as stream:
+                return json.load(stream)
+        except UnicodeDecodeError:
+            # OpenGrep can emit invalid UTF-8 in skipped-path diagnostic text.
+            pass
+
         def unique_fields(pairs):
             fields = dict(pairs)
             if len(fields) != len(pairs):
                 self._fail("invalid_output")
             return fields
 
-        report = Path(raw_output_path)
         data = json.loads(
             report.read_text(encoding="utf-8", errors="surrogateescape"),
             object_pairs_hook=unique_fields,
@@ -1341,10 +1348,10 @@ class SemgrepScanner(ScannerWrapper):
         # Encoding strictly after repairing diagnostic prose rejects malformed
         # paths, rule IDs, keys, and any other unexpected invalid field.
         try:
-            normalized = json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")
+            with report.open("w", encoding="utf-8") as stream:
+                json.dump(data, stream, ensure_ascii=False, allow_nan=False)
         except ValueError:
             self._fail("invalid_output")
-        report.write_bytes(normalized)
         print(f"semgrep: repaired skipped path detail encoding count={repaired}", file=sys.stderr, flush=True)
         return data
 
@@ -1394,10 +1401,7 @@ class SemgrepScanner(ScannerWrapper):
                 self._fail("execution_failed")
 
             try:
-                with open(raw_output_path, encoding="utf-8") as f:
-                    data = json.load(f)
-            except UnicodeDecodeError:
-                data = self._repair_skipped_path_details(raw_output_path)
+                data = self._read_opengrep_report(raw_output_path)
             except FileNotFoundError:
                 self._fail("output_missing")
 

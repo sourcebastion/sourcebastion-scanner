@@ -1,5 +1,14 @@
 ## Unreleased
 
+## [2.2.6] - 2026-12-05
+
+- Add an explicit staging profile for large dependency inventory. It supports
+  larger canonical inventories and CycloneDX SBOMs within bounded pipeline,
+  storage and memory limits. Ordinary scans retain their existing limits.
+- Allow the controller to select a 4,048 MiB OpenGrep heap for the pinned
+  Go qualification scan. The standard indexed shard stays at four workers
+  with a 1,024 MiB heap.
+
 ## [2.2.5] - 2026-12-05
 
 Preserve OpenGrep findings when skipped-path diagnostic text contains invalid UTF-8.

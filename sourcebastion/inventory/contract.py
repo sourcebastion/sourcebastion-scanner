@@ -18,11 +18,12 @@ from urllib.parse import quote
 from packaging.utils import canonicalize_name
 from packaging.version import Version
 from packaging.specifiers import SpecifierSet
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer, model_validator
 
 from sourcebastion.license_expression import SPDX_LICENSE_LIST_VERSION, parse_license
 
 from .inputs import MAX_SOURCE_ENTRIES, relative_path
+from .capacity import DEFAULT_LIMITS, LARGE_LIMITS, inventory_capacity
 
 SHA256 = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 Text = Annotated[str, Field(min_length=1, max_length=16384, pattern=r"^[^\x00-\x1f\x7f-\x9f]+$")]
@@ -33,6 +34,7 @@ Ecosystem = Literal["pypi", "npm", "golang", "cargo", "maven", "nuget", "gem", "
 Fidelity = Literal["complete", "partial", "unknown", "failed"]
 Activation = Literal["active", "inactive", "unknown"]
 Stage = Literal["not-run", "succeeded", "failed"]
+_CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
 class Record(BaseModel):
@@ -43,7 +45,7 @@ class Record(BaseModel):
     @field_validator("*", mode="after")
     @classmethod
     def no_control_characters(cls, value):
-        if isinstance(value, str) and any(ord(c) < 32 or 127 <= ord(c) < 160 for c in value):
+        if isinstance(value, str) and _CONTROL_CHARACTER.search(value):
             raise ValueError("invalid-control-character")
         return value
 
@@ -619,7 +621,7 @@ class InventoryLimits(Record):
     charged_memory_bytes: Annotated[int, Field(ge=1, le=2 * 1024**3)] = 2 * 1024**3
     swap_bytes: Literal[0] = 0
     aggregate_cpu_seconds: Annotated[float, Field(gt=0, le=120)] = 120.0
-    pipeline_wall_seconds: Annotated[float, Field(gt=0, le=150)] = 150.0
+    pipeline_wall_seconds: Annotated[float, Field(gt=0, le=LARGE_LIMITS["pipeline_wall_seconds"])] = 150.0
     pids: Annotated[int, Field(ge=1, le=256)] = 256
     traversal_entries: Annotated[int, Field(ge=1, le=MAX_SOURCE_ENTRIES)] = MAX_SOURCE_ENTRIES
     traversal_depth: Annotated[int, Field(ge=1, le=64)] = 64
@@ -629,15 +631,30 @@ class InventoryLimits(Record):
     include_targets_per_origin: Annotated[int, Field(ge=1, le=4096)] = 4096
     occurrences: Annotated[int, Field(ge=1, le=100000)] = 100000
     relationships: Annotated[int, Field(ge=1, le=500000)] = 500000
-    semantic_checks: Annotated[int, Field(ge=1, le=5000000)] = 5000000
-    inventory_bytes: Annotated[int, Field(ge=1, le=64 * 1024**2)] = 64 * 1024**2
-    sbom_bytes: Annotated[int, Field(ge=1, le=64 * 1024**2)] = 64 * 1024**2
+    semantic_checks: Annotated[int, Field(ge=1, le=LARGE_LIMITS["semantic_checks"])] = DEFAULT_LIMITS["semantic_checks"]
+    inventory_bytes: Annotated[int, Field(ge=1, le=LARGE_LIMITS["inventory_bytes"])] = DEFAULT_LIMITS["inventory_bytes"]
+    sbom_bytes: Annotated[int, Field(ge=1, le=LARGE_LIMITS["sbom_bytes"])] = DEFAULT_LIMITS["sbom_bytes"]
     diagnostic_file_bytes: Annotated[int, Field(ge=1, le=64 * 1024**2)] = 64 * 1024**2
-    diagnostic_job_bytes: Annotated[int, Field(ge=1, le=256 * 1024**2)] = 256 * 1024**2
-    export_nodes: Annotated[int, Field(ge=1, le=2000000)] = 2000000
+    diagnostic_job_bytes: Annotated[int, Field(ge=1, le=LARGE_LIMITS["diagnostic_job_bytes"])] = DEFAULT_LIMITS["diagnostic_job_bytes"]
+    export_nodes: Annotated[int, Field(ge=1, le=LARGE_LIMITS["export_nodes"])] = DEFAULT_LIMITS["export_nodes"]
     export_depth: Annotated[int, Field(ge=1, le=32)] = 32
     export_string_bytes: Annotated[int, Field(ge=1, le=2 * 1024**2)] = 2 * 1024**2
     added_compressed_image_bytes: Annotated[int, Field(ge=1, le=250 * 1024**2)] = 250 * 1024**2
+    capacity_profile: str | None = None
+
+    @model_validator(mode="after")
+    def capacity(self):
+        maxima = inventory_capacity(self.capacity_profile)
+        if any(getattr(self, field) > maximum for field, maximum in maxima.items()):
+            raise ValueError("invalid-inventory-capacity-limits")
+        return self
+
+    @model_serializer(mode="wrap")
+    def preserve_default_shape(self, handler):
+        value = handler(self)
+        if self.capacity_profile is None:
+            value.pop("capacity_profile", None)
+        return value
 
     @field_validator("swap_bytes", mode="before")
     @classmethod
@@ -979,17 +996,20 @@ def _preflight_structure(value, max_nodes, max_depth, max_string_bytes):
             raise ValueError("invalid-inventory-value")
 
 
-def canonical_bytes(inventory, *, max_bytes=64 * 1024 * 1024, max_nodes=2000000):
+def canonical_bytes(inventory, *, max_bytes=None, max_nodes=None):
     """Deterministic bounded export, with refusal instead of truncation."""
     if not isinstance(inventory, Inventory):
         raise TypeError("validated Inventory required")
-    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or not 1 <= max_bytes <= 64 * 1024 * 1024:
-        raise ValueError("invalid-inventory-byte-limit")
-    if isinstance(max_nodes, bool) or not isinstance(max_nodes, int) or not 1 <= max_nodes <= 2000000:
-        raise ValueError("invalid-inventory-node-limit")
     # The small limits record is revalidated first: trusted model_copy can
     # otherwise replace it with unvalidated data before effective caps apply.
     limits = InventoryLimits.model_validate(inventory.limits)
+    maxima = inventory_capacity(limits.capacity_profile)
+    max_bytes = maxima["inventory_bytes"] if max_bytes is None else max_bytes
+    max_nodes = maxima["export_nodes"] if max_nodes is None else max_nodes
+    if type(max_bytes) is not int or not 1 <= max_bytes <= maxima["inventory_bytes"]:
+        raise ValueError("invalid-inventory-byte-limit")
+    if type(max_nodes) is not int or not 1 <= max_nodes <= maxima["export_nodes"]:
+        raise ValueError("invalid-inventory-node-limit")
     max_bytes = min(max_bytes, limits.inventory_bytes)
     max_nodes = min(max_nodes, limits.export_nodes)
     _preflight_structure(inventory, max_nodes, limits.export_depth, limits.export_string_bytes)

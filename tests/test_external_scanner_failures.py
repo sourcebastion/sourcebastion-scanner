@@ -696,7 +696,12 @@ def test_semgrep_subprocesses_ignore_inherited_online_settings(tmp_path, monkeyp
         os.unlink(raw_path)
 
 
-def test_opengrep_shard_selection_and_scan_share_engine_arguments(tmp_path):
+@pytest.mark.parametrize("rule_heap", ["1024", "4048"])
+def test_opengrep_shard_selection_and_scan_share_engine_arguments(tmp_path, monkeypatch, rule_heap):
+    if rule_heap == "4048":
+        monkeypatch.setenv("SOURCEBASTION_HOSTED_OPENGREP_HEAP", rule_heap)
+    else:
+        monkeypatch.delenv("SOURCEBASTION_HOSTED_OPENGREP_HEAP", raising=False)
     scanner = SemgrepScanner()
     source_file = tmp_path / "drivers" / "net" / "test.c"
     source_file.parent.mkdir(parents=True)
@@ -721,7 +726,7 @@ def test_opengrep_shard_selection_and_scan_share_engine_arguments(tmp_path):
         assert findings == []
         listing, scan = commands
         assert listing[:listing.index("--x-ls")] == scan[:scan.index("--verbose")]
-        assert {"--jobs=4", "--max-memory=1024", "--include=/drivers/net"} <= set(scan)
+        assert {"--jobs=4", f"--max-memory={rule_heap}", "--include=/drivers/net"} <= set(scan)
     finally:
         os.unlink(raw_path)
 

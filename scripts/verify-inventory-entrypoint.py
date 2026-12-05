@@ -207,7 +207,8 @@ def prepare():
     record = dict(
         schema_version="sourcebastion.inventory-control/1", deadline_monotonic=0,
         source_sha256=sha(render({row["path"]: row for row in fixture["files"]})),
-        producer=producer.model_dump(mode="json"), discovery=asdict(config),
+        producer=producer.model_dump(mode="json"),
+        discovery={key: item for key, item in asdict(config).items() if key != "capacity_profile"},
         environment=Environment().model_dump(mode="json"),
         runtime=asdict(runtime), go_sha256=None,
     )

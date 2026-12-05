@@ -212,6 +212,7 @@ def _deadline(value):
 
 
 def _typed(value):
+    from .inventory.capacity import LARGE_PROFILE
     from .inventory.consumer_runtime import RuntimeSpec
     from .inventory.contract import Environment, Producer
     from .inventory.go_sources import Runtime as GoRuntime
@@ -219,17 +220,22 @@ def _typed(value):
 
     # Control /1 composes inventory/1. Only a controller that stores /2 and pins
     # its license identity sends /2; a newer image never upgrades a /1 request.
+    large_control = value["schema_version"] == "sourcebastion.inventory-control/3"
     licenses = {"sourcebastion.inventory-control/1": False,
-                "sourcebastion.inventory-control/2": True}.get(value["schema_version"]) \
+                "sourcebastion.inventory-control/2": True,
+                "sourcebastion.inventory-control/3": True}.get(value["schema_version"]) \
         if type(value["schema_version"]) is str else None
     if licenses is None:
         raise Refusal("inventory-control-invalid")
     source_sha = value["source_sha256"]
     if type(source_sha) is not str or len(source_sha) != 64 or any(c not in "0123456789abcdef" for c in source_sha):
         raise Refusal("inventory-control-invalid")
-    discovery = _exact(value["discovery"], {
-        "mappings", "ignored", "include_depth", "include_targets", "semantic_checks",
-    })
+    expected = {"mappings", "ignored", "include_depth", "include_targets", "semantic_checks"}
+    if large_control:
+        expected.add("capacity_profile")
+    discovery = _exact(value["discovery"], expected)
+    if large_control and discovery["capacity_profile"] != LARGE_PROFILE:
+        raise Refusal("inventory-control-invalid")
     if (
         type(discovery["mappings"]) is not list
         or any(type(row) is not list or len(row) != 2 for row in discovery["mappings"])
@@ -240,6 +246,7 @@ def _typed(value):
         mappings=tuple(tuple(row) for row in discovery["mappings"]),
         ignored=tuple(discovery["ignored"]), include_depth=discovery["include_depth"],
         include_targets=discovery["include_targets"], semantic_checks=discovery["semantic_checks"],
+        capacity_profile=discovery.get("capacity_profile"),
     )
     producer = Producer.model_validate(value["producer"])
     if producer.registry_sha256 != REGISTRY_SHA256 or producer.config_sha256 != config.sha256:
@@ -273,21 +280,31 @@ def _run(started, cancelled):
         control.__enter__()
         try:
             value = _decode(control.raw, check)
-            deadline = min(deadline, _deadline(value["deadline_monotonic"]))
+            offered_deadline = _deadline(value["deadline_monotonic"])
+            deadline = min(deadline, offered_deadline)
             check()
             source_sha, config, producer, environment, runtime, go, licenses = _typed(value)
+            from .inventory.capacity import inventory_capacity
+
+            capacity = inventory_capacity(config.capacity_profile)
+            deadline = min(started + capacity["pipeline_wall_seconds"], offered_deadline)
             check()
             from .inventory.artifacts import ArtifactStore
             from .inventory.budget import PipelineBudget
             from .inventory.contract import InventoryLimits
             from .inventory.dependency_job import run_dependency
-            from .inventory.inputs import Source
+            from .inventory.inputs import Limits, Source
 
             check()
-            source = held.enter_context(Source(SOURCE))
+            source = held.enter_context(Source(
+                SOURCE, limits=Limits(wall_seconds=capacity["pipeline_wall_seconds"],
+                                     capacity_profile=config.capacity_profile),
+            ))
             budget = PipelineBudget(source, config=config, deadline=deadline)
             store = held.enter_context(ArtifactStore(
-                OUTPUT, limits=InventoryLimits(), check=budget.check,
+                OUTPUT, limits=InventoryLimits(
+                    **capacity, capacity_profile=config.capacity_profile,
+                ), check=budget.check,
             ))
             check()
             result = run_dependency(

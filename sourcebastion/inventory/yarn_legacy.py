@@ -34,6 +34,7 @@ def parse(content, *, deadline, check):
         raise TypeError("trusted-yarn-bytes-and-check-required")
     if type(deadline) not in {int, float} or not math.isfinite(deadline):
         raise ValueError("invalid-controller-deadline")
+    deadline = min(deadline, time.monotonic() + 150)
     if len(content) > 2 * 1024 * 1024:
         raise InputRefusal("input-file-budget-exceeded")
     try:

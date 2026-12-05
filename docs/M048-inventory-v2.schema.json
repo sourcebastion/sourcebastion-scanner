@@ -1134,7 +1134,7 @@
         "pipeline_wall_seconds": {
           "default": 150.0,
           "exclusiveMinimum": 0,
-          "maximum": 150,
+          "maximum": 600,
           "title": "Pipeline Wall Seconds",
           "type": "number"
         },
@@ -1203,21 +1203,21 @@
         },
         "semantic_checks": {
           "default": 5000000,
-          "maximum": 5000000,
+          "maximum": 15000000,
           "minimum": 1,
           "title": "Semantic Checks",
           "type": "integer"
         },
         "inventory_bytes": {
           "default": 67108864,
-          "maximum": 67108864,
+          "maximum": 134217728,
           "minimum": 1,
           "title": "Inventory Bytes",
           "type": "integer"
         },
         "sbom_bytes": {
           "default": 67108864,
-          "maximum": 67108864,
+          "maximum": 167772160,
           "minimum": 1,
           "title": "Sbom Bytes",
           "type": "integer"
@@ -1231,14 +1231,14 @@
         },
         "diagnostic_job_bytes": {
           "default": 268435456,
-          "maximum": 268435456,
+          "maximum": 402653184,
           "minimum": 1,
           "title": "Diagnostic Job Bytes",
           "type": "integer"
         },
         "export_nodes": {
           "default": 2000000,
-          "maximum": 2000000,
+          "maximum": 4000000,
           "minimum": 1,
           "title": "Export Nodes",
           "type": "integer"
@@ -1263,6 +1263,18 @@
           "minimum": 1,
           "title": "Added Compressed Image Bytes",
           "type": "integer"
+        },
+        "capacity_profile": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Capacity Profile"
         }
       },
       "title": "InventoryLimits",

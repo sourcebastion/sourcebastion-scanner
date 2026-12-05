@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 import stat
 import time
 
+from .capacity import inventory_capacity
 
 MAX_SOURCE_ENTRIES = 150_000
 
@@ -30,6 +31,7 @@ class Limits:
     file_bytes: int = 2 * 1024 * 1024
     total_bytes: int = 256 * 1024 * 1024
     wall_seconds: float = 150
+    capacity_profile: str | None = None
 
     def __post_init__(self):
         if any(
@@ -43,7 +45,7 @@ class Limits:
         if (
             not isinstance(self.wall_seconds, (float, int))
             or isinstance(self.wall_seconds, bool)
-            or not 0 < self.wall_seconds <= 150
+            or not 0 < self.wall_seconds <= inventory_capacity(self.capacity_profile)["pipeline_wall_seconds"]
         ):
             raise ValueError("invalid-input-deadline")
 

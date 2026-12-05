@@ -9,9 +9,10 @@ import math
 import re
 
 from .contract import Inventory, _preflight_structure, canonical_bytes
+from .capacity import DEFAULT_LIMITS, inventory_capacity
 
-MAX_BYTES = 64 * 1024**2
-MAX_NODES = 2_000_000
+MAX_BYTES = DEFAULT_LIMITS["inventory_bytes"]
+MAX_NODES = DEFAULT_LIMITS["export_nodes"]
 MAX_DEPTH = 32
 MAX_STRING_BYTES = 2 * 1024**2
 _SHA = re.compile(r"[0-9a-f]{64}")
@@ -80,10 +81,11 @@ def read_canonical(
     *,
     expected_sha256,
     check,
-    max_bytes=MAX_BYTES,
-    max_nodes=MAX_NODES,
+    max_bytes=None,
+    max_nodes=None,
     max_depth=MAX_DEPTH,
     max_string_bytes=MAX_STRING_BYTES,
+    capacity_profile=None,
 ):
     """Return an exact typed Inventory from its exact canonical export bytes.
 
@@ -107,9 +109,12 @@ def read_canonical(
             ledger_failure = failure
             raise
 
+    limits = inventory_capacity(capacity_profile)
+    max_bytes = limits["inventory_bytes"] if max_bytes is None else max_bytes
+    max_nodes = limits["export_nodes"] if max_nodes is None else max_nodes
     for supplied, ceiling in (
-        (max_bytes, MAX_BYTES),
-        (max_nodes, MAX_NODES),
+        (max_bytes, limits["inventory_bytes"]),
+        (max_nodes, limits["export_nodes"]),
         (max_depth, MAX_DEPTH),
         (max_string_bytes, MAX_STRING_BYTES),
     ):
@@ -179,7 +184,11 @@ def read_canonical(
     check()
     try:
         inventory = Inventory.model_validate_json(raw)
+        if inventory.limits.capacity_profile != capacity_profile:
+            raise CanonicalReaderError("canonical_inventory_capacity_mismatch")
         rendered = canonical_bytes(inventory, max_bytes=max_bytes, max_nodes=max_nodes)
+    except CanonicalReaderError:
+        raise
     except (ValueError, TypeError, RecursionError):
         raise CanonicalReaderError("canonical_inventory_invalid") from None
     check()

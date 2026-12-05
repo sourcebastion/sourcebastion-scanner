@@ -66,6 +66,9 @@ def _input_outcome(row, *, refused=False):
 
 
 def _source_limits(source, config):
+    from .capacity import inventory_capacity
+
+    capacity = inventory_capacity(config.capacity_profile)
     return InventoryLimits(
         traversal_entries=source.limits.entries,
         traversal_depth=source.limits.depth,
@@ -75,6 +78,11 @@ def _source_limits(source, config):
         include_depth=config.include_depth,
         include_targets_per_origin=config.include_targets,
         semantic_checks=config.semantic_checks,
+        capacity_profile=config.capacity_profile,
+        inventory_bytes=capacity["inventory_bytes"],
+        sbom_bytes=capacity["sbom_bytes"],
+        diagnostic_job_bytes=capacity["diagnostic_job_bytes"],
+        export_nodes=capacity["export_nodes"],
     )
 
 

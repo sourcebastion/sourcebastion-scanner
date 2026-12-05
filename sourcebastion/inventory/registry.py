@@ -98,6 +98,7 @@ class DiscoveryConfig:
     include_depth: int = 64
     include_targets: int = 4096
     semantic_checks: int = 5000000
+    capacity_profile: str | None = None
 
     def __post_init__(self):
         if not isinstance(self.mappings, tuple) or len(self.mappings) > 4096:
@@ -115,7 +116,11 @@ class DiscoveryConfig:
         for path in self.ignored:
             if relative_path(path) != path:
                 raise ValueError("invalid-ignore-paths")
-        for value, maximum in ((self.include_depth, 64), (self.include_targets, 4096), (self.semantic_checks, 5000000)):
+        from .capacity import inventory_capacity
+
+        semantic_maximum = inventory_capacity(self.capacity_profile)["semantic_checks"]
+        for value, maximum in ((self.include_depth, 64), (self.include_targets, 4096),
+                               (self.semantic_checks, semantic_maximum)):
             if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
                 raise ValueError("invalid-discovery-limits")
 
@@ -133,6 +138,8 @@ class DiscoveryConfig:
             "include_targets": self.include_targets,
             "semantic_checks": self.semantic_checks,
         }
+        if self.capacity_profile is not None:
+            data["capacity_profile"] = self.capacity_profile
         return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 

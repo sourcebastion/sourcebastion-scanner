@@ -28,6 +28,21 @@ def test_exact_canonical_roundtrip_and_typed_projection():
     assert projected.inventory_sha256 == hashlib.sha256(raw).hexdigest()
 
 
+def test_large_inventory_requires_explicit_controller_capacity():
+    from sourcebastion.inventory.capacity import LARGE_PROFILE, inventory_capacity
+    from sourcebastion.inventory.contract import InventoryLimits
+
+    limits = InventoryLimits(capacity_profile=LARGE_PROFILE, **inventory_capacity(LARGE_PROFILE))
+    raw = canonical_bytes(inventory(limits=limits))
+    with pytest.raises(reader.CanonicalReaderError, match="canonical_inventory_capacity_mismatch"):
+        read(raw)
+    assert read(raw, capacity_profile=LARGE_PROFILE).limits == limits
+    standard = canonical_bytes(inventory())
+    assert "capacity_profile" not in json.loads(standard)["limits"]
+    with pytest.raises(reader.CanonicalReaderError, match="canonical_inventory_capacity_mismatch"):
+        read(standard, capacity_profile=LARGE_PROFILE)
+
+
 def test_current_nuget_producer_keeps_occurrences_and_selectors_through_storage_projection(tmp_path):
     """S03's newer contract must survive the S05 reader, without purl joins."""
     from tests.test_inventory_nuget_composition import package, run, write

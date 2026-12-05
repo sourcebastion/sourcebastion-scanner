@@ -51,8 +51,10 @@ def evaluate(queries, *, deadline, check, _cache=None):
     if type(deadline) not in {int, float} or not math.isfinite(deadline):
         raise ValueError("invalid-controller-deadline")
     remaining = deadline - time.monotonic()
-    if not 0 < remaining <= 150:
+    if remaining <= 0:
         _refuse("npm-selector-deadline-exceeded")
+    # Keep this parser's existing maximum when the parent has more time.
+    deadline = min(deadline, time.monotonic() + 150)
     size, pairs = 0, []
     for pair in queries:
         check()

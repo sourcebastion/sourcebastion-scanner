@@ -1197,7 +1197,10 @@ class SemgrepScanner(ScannerWrapper):
                 includes.append(f"--include=/{prefix}")
             if sum(len(flag) + 1 for flag in includes) > OPENGREP_MAX_INCLUDE_BYTES:
                 self._fail("invalid_output")
-            resources = ["--jobs=4", "--max-memory=1024", "--max-target-bytes=1000000"]
+            heap_mib = os.environ.get("SOURCEBASTION_HOSTED_OPENGREP_HEAP", "1024")
+            if heap_mib not in {"1024", "4048"}:
+                self._fail("invalid_output")
+            resources = ["--jobs=4", f"--max-memory={heap_mib}", "--max-target-bytes=1000000"]
         else:
             resources = _semgrep_resource_flags()
 

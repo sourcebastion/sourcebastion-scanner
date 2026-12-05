@@ -407,20 +407,71 @@ def test_output_conversion_failure_discards_all_outputs(tmp_path, method_name, c
     assert not second.exists()
 
 
-def _semgrep_report(tmp_path, payload, *, require_complete_coverage=False, returncode=0, stderr=""):
+def _semgrep_report(tmp_path, payload, *, require_complete_coverage=False, returncode=0, stderr="", sharded=False):
     """Run SemgrepScanner against a canned semgrep report."""
     scanner = SemgrepScanner(extra_rules_dirs=["rules/python"])
 
     def write_report(command, **_kwargs):
         report_path = Path(command[command.index("--output") + 1])
-        report_path.write_text(json.dumps(payload))
+        if isinstance(payload, bytes):
+            report_path.write_bytes(payload)
+        else:
+            report_path.write_text(json.dumps(payload))
         return subprocess.CompletedProcess(command, returncode, "", stderr)
 
     with (
         patch.object(scanner, "is_installed", return_value=True),
         patch("sourcebastion.external_scanners.subprocess.run", side_effect=write_report),
     ):
+        if sharded:
+            return scanner.scan_shard_with_raw_output(str(tmp_path), ())
         return scanner.scan_with_raw_output(str(tmp_path), require_complete_coverage=require_complete_coverage)
+
+
+@pytest.mark.parametrize("sharded", [False, True])
+def test_opengrep_keeps_findings_when_skipped_path_details_contain_invalid_utf8(tmp_path, sharded, capsys):
+    finding = {
+        "check_id": "example.security",
+        "path": "src/Scanned.cs",
+        "start": {"line": 23, "col": 1},
+        "extra": {"severity": "ERROR", "message": "Security finding", "metadata": {"category": "security"}},
+    }
+    skipped = {"path": "src/Skipped.cs", "reason": "exceeded_size_limit", "details": "truncated detail"}
+    payload = {"errors": [], "results": [finding], "paths": {"scanned": [finding["path"]], "skipped": [skipped]}}
+    report = json.dumps(payload).encode().replace(b"truncated detail", b"truncated \xe2")
+
+    findings, raw_path = _semgrep_report(tmp_path, report, sharded=sharded)
+    try:
+        assert [(row["rule_id"], row["file"], row["line"]) for row in findings] == [
+            (finding["check_id"], finding["path"], 23),
+        ]
+        saved = json.loads(Path(raw_path).read_text(encoding="utf-8"))
+        assert saved["results"] == [finding]
+        assert saved["paths"]["scanned"] == [finding["path"]]
+        assert saved["paths"]["skipped"] == [skipped | {"details": "truncated \ufffd"}]
+        log = capsys.readouterr().err
+        assert "repaired skipped path detail encoding count=1" in log
+        assert "truncated" not in log
+    finally:
+        os.unlink(raw_path)
+
+
+@pytest.mark.parametrize("skipped", [b"[]", b'[{"path":"other.cs","details":"truncated \xe2"}]'])
+def test_opengrep_rejects_invalid_utf8_in_a_scanned_path(tmp_path, skipped):
+    report = b'{"errors":[],"results":[],"paths":{"scanned":["src/\xe2.cs"],"skipped":' + skipped + b"}}"
+
+    with pytest.raises(ScannerExecutionError, match="invalid_output"):
+        _semgrep_report(tmp_path, report)
+
+
+def test_opengrep_repair_rejects_duplicate_fields_that_could_hide_bad_paths(tmp_path):
+    report = (
+        b'{"errors":[],"results":[],"paths":{"scanned":["src/\xe2.cs"],'
+        b'"scanned":[],"skipped":[{"path":"other.cs","details":"truncated \xe2"}]}}'
+    )
+
+    with pytest.raises(ScannerExecutionError, match="invalid_output"):
+        _semgrep_report(tmp_path, report)
 
 
 def test_semgrep_security_finding_with_list_technology_survives_parsing(tmp_path):

@@ -1,5 +1,9 @@
 ## Unreleased
 
+## [2.2.5] - 2026-12-05
+
+Preserve OpenGrep findings when skipped-path diagnostic text contains invalid UTF-8.
+
 ## [2.2.4] - 2026-12-04
 
 - Add OpenGrep target discovery and shard planning for the hosted

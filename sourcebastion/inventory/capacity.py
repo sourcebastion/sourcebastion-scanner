@@ -10,7 +10,7 @@ DEFAULT_LIMITS = {
     "export_nodes": 2_000_000,
 }
 LARGE_LIMITS = {
-    "pipeline_wall_seconds": 300,
+    "pipeline_wall_seconds": 600,
     "semantic_checks": 15_000_000,
     "inventory_bytes": 128 * 1024**2,
     "sbom_bytes": 160 * 1024**2,

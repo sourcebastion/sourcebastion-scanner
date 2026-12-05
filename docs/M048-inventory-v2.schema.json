@@ -1134,7 +1134,7 @@
         "pipeline_wall_seconds": {
           "default": 150.0,
           "exclusiveMinimum": 0,
-          "maximum": 300,
+          "maximum": 600,
           "title": "Pipeline Wall Seconds",
           "type": "number"
         },

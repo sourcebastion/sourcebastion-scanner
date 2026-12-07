@@ -892,8 +892,8 @@ class KingfisherScanner(ScannerWrapper):
     public image never run it. The platform's hosted program creates it, with
     the digester it also gives the Gitleaks wrapper, only when staging enables
     Kingfisher. It always runs offline: no validation and no update check. It
-    returns locations and value digests, not findings, for
-    ``secret_match.match`` to combine with Gitleaks' once both have run.
+    returns locations and value digests, not findings, for the platform-owned
+    matcher to combine with Gitleaks' once both have run (M066).
     """
 
     component_name = "kingfisher"

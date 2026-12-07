@@ -1465,9 +1465,11 @@ class SemgrepScanner(ScannerWrapper):
                     counts[kind] = counts.get(kind, 0) + 1
                 print("semgrep: error_counts=" + json.dumps(counts, sort_keys=True),
                       file=sys.stderr, flush=True)
-                if shard_prefixes is not None and counts.get("OutOfMemory"):
+                if shard_prefixes is not None and not memory_count_known:
                     self._fail("execution_failed")
-            ast_error_paths = set()
+            # OpenGrep can exit 2 for a file-level warning. An indexed shard
+            # may report the paths limited by memory when other paths ran.
+            recoverable_error_paths = set(memory_limited_paths) if shard_prefixes is not None else set()
             for error in errors:
                 level = error.get("level")
                 kind = error.get("type")
@@ -1477,7 +1479,7 @@ class SemgrepScanner(ScannerWrapper):
                 if (result.returncode in (0, 2) and level == "error" and error.get("code") == 2
                         and kind in ("AST builder error", "AstBuilderError")
                         and isinstance(error_path, str) and error_path):
-                    ast_error_paths.add(error_path)
+                    recoverable_error_paths.add(error_path)
                     continue
                 if not isinstance(level, str) or level.lower() not in {"warn", "info"}:
                     self._fail("execution_failed")
@@ -1486,9 +1488,9 @@ class SemgrepScanner(ScannerWrapper):
             paths = data.get("paths")
             if result.returncode == 2:
                 scanned = paths.get("scanned") if isinstance(paths, dict) else None
-                if (not ast_error_paths or not isinstance(scanned, list)
+                if (not recoverable_error_paths or not isinstance(scanned, list)
                         or any(not isinstance(item, str) or not item for item in scanned)
-                        or not set(scanned).difference(ast_error_paths)):
+                        or not set(scanned).difference(recoverable_error_paths)):
                     self._fail("execution_failed")
             skipped = paths.get("skipped", []) if isinstance(paths, dict) else None
             reasons = {

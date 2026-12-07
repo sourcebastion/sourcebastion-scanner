@@ -794,7 +794,7 @@ def test_opengrep_keeps_whole_tree_if_the_filters_overlap_or_drop_targets(tmp_pa
     ("out of memory", []),
     ("", [{"type": "Out of memory", "level": "warn"}]),
 ])
-def test_opengrep_shard_rejects_any_memory_error(tmp_path, stderr, errors):
+def test_opengrep_shard_rejects_unattributed_memory_error(tmp_path, stderr, errors):
     scanner = SemgrepScanner()
 
     def run(command, **kwargs):
@@ -808,6 +808,55 @@ def test_opengrep_shard_rejects_any_memory_error(tmp_path, stderr, errors):
     ), patch("sourcebastion.external_scanners.subprocess.run", side_effect=run):
         with pytest.raises(ScannerExecutionError, match="execution_failed"):
             scanner.scan_shard_with_raw_output(str(tmp_path), ("drivers/net",))
+        with pytest.raises(ScannerExecutionError, match="execution_failed"):
+            scanner.scan_shard_with_file_diagnostics(str(tmp_path), ("drivers/net",))
+
+
+@pytest.mark.parametrize("exit_code", [0, 2])
+def test_opengrep_shard_keeps_findings_after_file_memory_error(tmp_path, exit_code):
+    scanner = SemgrepScanner()
+    skipped = "drivers/net/skipped.c"
+    observed = "drivers/net/observed.c"
+
+    def run(command, **kwargs):
+        Path(command[command.index("--output") + 1]).write_text(json.dumps({
+            "results": [{"check_id": "fixture.rule", "path": observed, "start": {"line": 1},
+                         "extra": {"severity": "ERROR", "message": "fixture match",
+                                   "metadata": {"category": "security"}}}],
+            "errors": [{"type": "OutOfMemory", "level": "warn", "path": skipped}] * 2,
+            "paths": {"scanned": [skipped, observed], "skipped": []},
+        }))
+        return subprocess.CompletedProcess(command, exit_code, "", "")
+
+    with patch.object(scanner, "is_installed", return_value=True), patch(
+        "sourcebastion.external_scanners.os.path.isdir", return_value=True,
+    ), patch("sourcebastion.external_scanners.subprocess.run", side_effect=run):
+        with pytest.raises(ScannerExecutionError, match="execution_failed"):
+            scanner.scan_shard_with_raw_output(str(tmp_path), ("drivers/net",))
+        findings, raw_path = scanner.scan_shard_with_file_diagnostics(str(tmp_path), ("drivers/net",))
+    try:
+        assert [finding["rule_id"] for finding in findings] == ["fixture.rule"]
+        assert scanner.scan_coverage["memory_limit_skips"] == 1
+    finally:
+        os.unlink(raw_path)
+
+
+def test_opengrep_shard_does_not_count_an_absolute_alias_as_an_unaffected_path(tmp_path):
+    scanner = SemgrepScanner()
+    relative = "src/file.go"
+
+    def run(command, **kwargs):
+        Path(command[command.index("--output") + 1]).write_text(json.dumps({
+            "results": [], "errors": [{"type": "OutOfMemory", "level": "warn", "path": relative}],
+            "paths": {"scanned": [str(tmp_path / relative)], "skipped": []},
+        }))
+        return subprocess.CompletedProcess(command, 2, "", "")
+
+    with patch.object(scanner, "is_installed", return_value=True), patch(
+        "sourcebastion.external_scanners.os.path.isdir", return_value=True,
+    ), patch("sourcebastion.external_scanners.subprocess.run", side_effect=run):
+        with pytest.raises(ScannerExecutionError, match="execution_failed"):
+            scanner.scan_shard_with_file_diagnostics(str(tmp_path), ("src",))
 
 
 @pytest.mark.parametrize(("memory", "cpu_quota", "expected_jobs", "expected_memory"), [

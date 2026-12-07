@@ -92,6 +92,15 @@ means RBAC, database roles and scoped credentials, not custom controllers.
 
 ## Working rules
 
+- **Scanner and platform responsibilities.** Scanner code runs engines and
+  emits findings, coverage, resource measurements, and diagnostics. It
+  validates engine output and distinguishes file-level omissions from process
+  crashes or unusable output. Keep hosted admission, scheduling, retries,
+  cross-shard validation and merging, publication, and finding lifecycle in
+  `sourcebastion-platform`. Return usable results with explicit omissions so
+  the platform can decide whether to publish. Keep existing caller behavior
+  compatible when adding a result interface.
+
 - **Milestone → slice → task.** Plan and track work as `Mxxx/Sxx/Txx` in
   `docs/Mxxx/` (README, `Sxx-PLAN.md`, `ACCEPTANCE.md`). PRs start with
   `Task: Mxxx/Sxx/Txx`.

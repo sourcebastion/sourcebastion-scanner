@@ -1307,6 +1307,14 @@ class SemgrepScanner(ScannerWrapper):
         """Scan one assigned shard using the qualified four-worker profile."""
         return self._scan_with_raw_output(path, require_complete_coverage=False, shard_prefixes=prefixes)
 
+    def scan_shard_with_file_diagnostics(
+        self, path: str, prefixes: tuple[str, ...],
+    ) -> Tuple[List[Dict[str, Any]], str]:
+        """Return usable shard findings and diagnostics for caller-side policy."""
+        return self._scan_with_raw_output(
+            path, require_complete_coverage=False, shard_prefixes=prefixes, retain_file_memory_warnings=True,
+        )
+
     def scan_with_raw_output(
         self, path: str, *, require_complete_coverage: bool = False
     ) -> Tuple[List[Dict[str, Any]], str]:
@@ -1360,6 +1368,7 @@ class SemgrepScanner(ScannerWrapper):
 
     def _scan_with_raw_output(
         self, path: str, *, require_complete_coverage: bool, shard_prefixes: tuple[str, ...] | None,
+        retain_file_memory_warnings: bool = False,
     ) -> Tuple[List[Dict[str, Any]], str]:
         self.scan_coverage = None
         if not self.installed():
@@ -1438,6 +1447,16 @@ class SemgrepScanner(ScannerWrapper):
                 self._fail("invalid_output")
             memory_limited_paths = set()
             memory_count_known = True
+            root = Path(path).absolute()
+
+            def assigned_path(value):
+                target = Path(value)
+                if target.is_absolute():
+                    target = target.relative_to(root)
+                if not target.parts or ".." in target.parts:
+                    self._fail("invalid_output")
+                return target.as_posix()
+
             if errors:
                 counts = {}
                 known_types = {"PartialParsing", "ParseError", "Timeout", "OutOfMemory",
@@ -1452,7 +1471,9 @@ class SemgrepScanner(ScannerWrapper):
                         kind = "OutOfMemory"
                         skipped_path = error.get("path")
                         if isinstance(skipped_path, str) and skipped_path:
-                            memory_limited_paths.add(skipped_path)
+                            memory_limited_paths.add(
+                                assigned_path(skipped_path) if retain_file_memory_warnings else skipped_path
+                            )
                         else:
                             memory_count_known = False
                     if kind == "Rule parse error":
@@ -1465,9 +1486,13 @@ class SemgrepScanner(ScannerWrapper):
                     counts[kind] = counts.get(kind, 0) + 1
                 print("semgrep: error_counts=" + json.dumps(counts, sort_keys=True),
                       file=sys.stderr, flush=True)
-                if shard_prefixes is not None and counts.get("OutOfMemory"):
+                if shard_prefixes is not None and counts.get("OutOfMemory") and (
+                    not retain_file_memory_warnings or not memory_count_known
+                ):
                     self._fail("execution_failed")
-            ast_error_paths = set()
+            # OpenGrep can exit 2 for a file-level warning. An indexed shard
+            # may report the paths limited by memory when other paths ran.
+            recoverable_error_paths = set(memory_limited_paths) if retain_file_memory_warnings else set()
             for error in errors:
                 level = error.get("level")
                 kind = error.get("type")
@@ -1477,7 +1502,7 @@ class SemgrepScanner(ScannerWrapper):
                 if (result.returncode in (0, 2) and level == "error" and error.get("code") == 2
                         and kind in ("AST builder error", "AstBuilderError")
                         and isinstance(error_path, str) and error_path):
-                    ast_error_paths.add(error_path)
+                    recoverable_error_paths.add(assigned_path(error_path) if retain_file_memory_warnings else error_path)
                     continue
                 if not isinstance(level, str) or level.lower() not in {"warn", "info"}:
                     self._fail("execution_failed")
@@ -1486,9 +1511,11 @@ class SemgrepScanner(ScannerWrapper):
             paths = data.get("paths")
             if result.returncode == 2:
                 scanned = paths.get("scanned") if isinstance(paths, dict) else None
-                if (not ast_error_paths or not isinstance(scanned, list)
-                        or any(not isinstance(item, str) or not item for item in scanned)
-                        or not set(scanned).difference(ast_error_paths)):
+                if (not recoverable_error_paths or not isinstance(scanned, list)
+                        or any(not isinstance(item, str) or not item for item in scanned)):
+                    self._fail("execution_failed")
+                scanned_paths = {assigned_path(item) for item in scanned} if retain_file_memory_warnings else set(scanned)
+                if not scanned_paths.difference(recoverable_error_paths):
                     self._fail("execution_failed")
             skipped = paths.get("skipped", []) if isinstance(paths, dict) else None
             reasons = {

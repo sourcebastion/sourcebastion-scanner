@@ -1307,6 +1307,14 @@ class SemgrepScanner(ScannerWrapper):
         """Scan one assigned shard using the qualified four-worker profile."""
         return self._scan_with_raw_output(path, require_complete_coverage=False, shard_prefixes=prefixes)
 
+    def scan_shard_with_file_diagnostics(
+        self, path: str, prefixes: tuple[str, ...],
+    ) -> Tuple[List[Dict[str, Any]], str]:
+        """Return usable shard findings and diagnostics for caller-side policy."""
+        return self._scan_with_raw_output(
+            path, require_complete_coverage=False, shard_prefixes=prefixes, retain_file_memory_warnings=True,
+        )
+
     def scan_with_raw_output(
         self, path: str, *, require_complete_coverage: bool = False
     ) -> Tuple[List[Dict[str, Any]], str]:
@@ -1360,6 +1368,7 @@ class SemgrepScanner(ScannerWrapper):
 
     def _scan_with_raw_output(
         self, path: str, *, require_complete_coverage: bool, shard_prefixes: tuple[str, ...] | None,
+        retain_file_memory_warnings: bool = False,
     ) -> Tuple[List[Dict[str, Any]], str]:
         self.scan_coverage = None
         if not self.installed():
@@ -1465,11 +1474,13 @@ class SemgrepScanner(ScannerWrapper):
                     counts[kind] = counts.get(kind, 0) + 1
                 print("semgrep: error_counts=" + json.dumps(counts, sort_keys=True),
                       file=sys.stderr, flush=True)
-                if shard_prefixes is not None and not memory_count_known:
+                if shard_prefixes is not None and counts.get("OutOfMemory") and (
+                    not retain_file_memory_warnings or not memory_count_known
+                ):
                     self._fail("execution_failed")
             # OpenGrep can exit 2 for a file-level warning. An indexed shard
             # may report the paths limited by memory when other paths ran.
-            recoverable_error_paths = set(memory_limited_paths) if shard_prefixes is not None else set()
+            recoverable_error_paths = set(memory_limited_paths) if retain_file_memory_warnings else set()
             for error in errors:
                 level = error.get("level")
                 kind = error.get("type")

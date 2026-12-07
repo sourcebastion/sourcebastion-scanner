@@ -808,6 +808,8 @@ def test_opengrep_shard_rejects_unattributed_memory_error(tmp_path, stderr, erro
     ), patch("sourcebastion.external_scanners.subprocess.run", side_effect=run):
         with pytest.raises(ScannerExecutionError, match="execution_failed"):
             scanner.scan_shard_with_raw_output(str(tmp_path), ("drivers/net",))
+        with pytest.raises(ScannerExecutionError, match="execution_failed"):
+            scanner.scan_shard_with_file_diagnostics(str(tmp_path), ("drivers/net",))
 
 
 @pytest.mark.parametrize("exit_code", [0, 2])
@@ -829,7 +831,9 @@ def test_opengrep_shard_keeps_findings_after_file_memory_error(tmp_path, exit_co
     with patch.object(scanner, "is_installed", return_value=True), patch(
         "sourcebastion.external_scanners.os.path.isdir", return_value=True,
     ), patch("sourcebastion.external_scanners.subprocess.run", side_effect=run):
-        findings, raw_path = scanner.scan_shard_with_raw_output(str(tmp_path), ("drivers/net",))
+        with pytest.raises(ScannerExecutionError, match="execution_failed"):
+            scanner.scan_shard_with_raw_output(str(tmp_path), ("drivers/net",))
+        findings, raw_path = scanner.scan_shard_with_file_diagnostics(str(tmp_path), ("drivers/net",))
     try:
         assert [finding["rule_id"] for finding in findings] == ["fixture.rule"]
         assert scanner.scan_coverage["memory_limit_skips"] == 1

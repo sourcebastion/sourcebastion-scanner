@@ -1198,12 +1198,7 @@ class SemgrepScanner(ScannerWrapper):
                 includes.append(f"--include=/{prefix}")
             if sum(len(flag) + 1 for flag in includes) > OPENGREP_MAX_INCLUDE_BYTES:
                 self._fail("invalid_output")
-            if resources is None:
-                # The legacy shard interface still supports older launchers.
-                heap_mib = os.environ.get("SOURCEBASTION_HOSTED_OPENGREP_HEAP", "1024")
-                if heap_mib not in {"1024", "4048"}:
-                    self._fail("invalid_output")
-                resources = (4, int(heap_mib))
+        if resources is not None:
             jobs, memory_mib = resources
             resource_flags = [f"--jobs={jobs}", f"--max-memory={memory_mib}", "--max-target-bytes=1000000"]
         else:
@@ -1265,20 +1260,6 @@ class SemgrepScanner(ScannerWrapper):
             self._fail("invalid_output")
         except OSError:
             self._fail("execution_failed")
-
-    def scan_shard_with_raw_output(
-        self, path: str, prefixes: tuple[str, ...],
-    ) -> Tuple[List[Dict[str, Any]], str]:
-        """Scan one assigned shard using the qualified four-worker profile."""
-        return self._scan_with_raw_output(path, require_complete_coverage=False, shard_prefixes=prefixes)
-
-    def scan_shard_with_file_diagnostics(
-        self, path: str, prefixes: tuple[str, ...],
-    ) -> Tuple[List[Dict[str, Any]], str]:
-        """Return usable shard findings and diagnostics for caller-side policy."""
-        return self._scan_with_raw_output(
-            path, require_complete_coverage=False, shard_prefixes=prefixes, retain_file_memory_warnings=True,
-        )
 
     def scan_assigned_paths(
         self, path: str, prefixes: tuple[str, ...], *, jobs: int, memory_mib: int,

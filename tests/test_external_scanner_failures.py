@@ -740,6 +740,27 @@ def test_opengrep_shard_requires_a_literal_relative_prefix(tmp_path, prefix):
     run.assert_not_called()
 
 
+def test_assigned_opengrep_paths_use_caller_supplied_limits(tmp_path, monkeypatch):
+    scanner = SemgrepScanner()
+    monkeypatch.setenv("SOURCEBASTION_HOSTED_OPENGREP_HEAP", "invalid-for-legacy-interface")
+
+    def run(command, **kwargs):
+        assert {"--jobs=3", "--max-memory=2048", "--include=/src"} <= set(command)
+        Path(command[command.index("--output") + 1]).write_text(
+            '{"results": [], "errors": [], "paths": {"skipped": []}}'
+        )
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    with patch.object(scanner, "is_installed", return_value=True), patch(
+        "sourcebastion.external_scanners.os.path.isdir", return_value=True,
+    ), patch("sourcebastion.external_scanners.subprocess.run", side_effect=run):
+        findings, raw = scanner.scan_assigned_paths(str(tmp_path), ("src",), jobs=3, memory_mib=2048)
+    try:
+        assert findings == []
+    finally:
+        os.unlink(raw)
+
+
 @pytest.mark.parametrize("returned_path", ["relative.c", "../outside.c", "missing.c"])
 def test_opengrep_shard_listing_cannot_add_paths_outside_the_checkout(tmp_path, returned_path):
     scanner = SemgrepScanner()
@@ -752,42 +773,6 @@ def test_opengrep_shard_listing_cannot_add_paths_outside_the_checkout(tmp_path, 
     ):
         with pytest.raises(ScannerExecutionError, match="invalid_output"):
             scanner.list_shard_targets(str(tmp_path))
-
-
-def test_opengrep_plans_by_target_bytes_and_checks_the_exact_partition(tmp_path):
-    scanner = SemgrepScanner()
-    sizes = {"a/one/main.c": 184, "b/two/main.c": 180, "c/three/main.c": 164, "main.c": 128}
-    for relative, mib in sizes.items():
-        path = tmp_path / relative
-        path.parent.mkdir(exist_ok=True, parents=True)
-        with path.open("xb") as stream:
-            stream.truncate(mib * 1024**2)
-
-    def list_targets(_path, prefixes=()):
-        return [name for name in sizes if not prefixes or any(
-            name == prefix or name.startswith(prefix + "/") for prefix in prefixes
-        )]
-
-    with patch.object(scanner, "list_shard_targets", side_effect=list_targets) as discovery:
-        plan = scanner.plan_shards(str(tmp_path))
-    assert plan == (("a/one",), ("b/two",), ("c/three", "main.c"))
-    assert discovery.call_count == 4
-
-
-@pytest.mark.parametrize("second_selection", [
-    ["b/two/main.c", "a/one/main.c"],
-    [],
-])
-def test_opengrep_keeps_whole_tree_if_the_filters_overlap_or_drop_targets(tmp_path, second_selection):
-    scanner = SemgrepScanner()
-    paths = ["a/one/main.c", "b/two/main.c"]
-    for relative in paths:
-        path = tmp_path / relative
-        path.parent.mkdir(exist_ok=True, parents=True)
-        with path.open("xb") as stream:
-            stream.truncate(180 * 1024**2)
-    with patch.object(scanner, "list_shard_targets", side_effect=[paths, paths[:1], second_selection]):
-        assert scanner.plan_shards(str(tmp_path)) == ((),)
 
 
 @pytest.mark.parametrize("stderr,errors", [

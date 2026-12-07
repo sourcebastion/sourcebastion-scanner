@@ -25,8 +25,6 @@ from sourcebastion.secret_match import parse_kingfisher
 logger = logging.getLogger(__name__)
 MAX_SCANNER_CONCURRENCY = 10
 KICS_QUERY_TIMEOUT_SECONDS = 300
-OPENGREP_SHARD_TARGET_BYTES = 320 * 1024**2
-OPENGREP_MAX_SHARDS = 24
 # Bound command arguments independently of the operating system's exec limit.
 OPENGREP_MAX_INCLUDE_BYTES = 48 * 1024
 OPENGREP_LITERAL_PREFIX = re.compile(r"[A-Za-z0-9_./+ -]+")
@@ -1185,7 +1183,10 @@ class SemgrepScanner(ScannerWrapper):
         except Exception:
             self._fail("invalid_output")
 
-    def _scan_arguments(self, path: str, shard_prefixes: tuple[str, ...] | None) -> list[str]:
+    def _scan_arguments(
+        self, path: str, shard_prefixes: tuple[str, ...] | None,
+        resources: tuple[int, int] | None = None,
+    ) -> list[str]:
         # Root-anchored include globs are generated from literal path prefixes.
         # Preserve ordinary target selection and resource defaults otherwise.
         includes = []
@@ -1197,12 +1198,16 @@ class SemgrepScanner(ScannerWrapper):
                 includes.append(f"--include=/{prefix}")
             if sum(len(flag) + 1 for flag in includes) > OPENGREP_MAX_INCLUDE_BYTES:
                 self._fail("invalid_output")
-            heap_mib = os.environ.get("SOURCEBASTION_HOSTED_OPENGREP_HEAP", "1024")
-            if heap_mib not in {"1024", "4048"}:
-                self._fail("invalid_output")
-            resources = ["--jobs=4", f"--max-memory={heap_mib}", "--max-target-bytes=1000000"]
+            if resources is None:
+                # The legacy shard interface still supports older launchers.
+                heap_mib = os.environ.get("SOURCEBASTION_HOSTED_OPENGREP_HEAP", "1024")
+                if heap_mib not in {"1024", "4048"}:
+                    self._fail("invalid_output")
+                resources = (4, int(heap_mib))
+            jobs, memory_mib = resources
+            resource_flags = [f"--jobs={jobs}", f"--max-memory={memory_mib}", "--max-target-bytes=1000000"]
         else:
-            resources = _semgrep_resource_flags()
+            resource_flags = _semgrep_resource_flags()
 
         # Select custom rules using the whole source, even when one shard only
         # scans a subset. All shards use the same profile excludes and rules.
@@ -1230,7 +1235,7 @@ class SemgrepScanner(ScannerWrapper):
             logger.error("OpenGrep requires local rules. Use the scanner image or select a local rule pack.")
             self._fail("execution_failed")
 
-        return ["opengrep", "scan", *config_flags, *resources, *_semgrep_profile_excludes(), *includes]
+        return ["opengrep", "scan", *config_flags, *resource_flags, *_semgrep_profile_excludes(), *includes]
 
     def list_shard_targets(self, path: str, prefixes: tuple[str, ...] = ()) -> list[str]:
         """List the engine's selected paths for a prospective shard."""
@@ -1261,46 +1266,6 @@ class SemgrepScanner(ScannerWrapper):
         except OSError:
             self._fail("execution_failed")
 
-    def plan_shards(self, path: str) -> tuple[tuple[str, ...], ...]:
-        """Balance the engine's actual targets and verify the resulting partition."""
-        root = Path(path).absolute()
-        targets = set(self.list_shard_targets(str(root)))
-        weights = {}
-        for target in sorted(targets):
-            prefix = "/".join(target.split("/")[:2])
-            # Keep one whole-tree invocation if a literal filter cannot cover
-            # this checkout. In particular, never interpret a source name as
-            # an OpenGrep wildcard.
-            if not OPENGREP_LITERAL_PREFIX.fullmatch(prefix):
-                return ((),)
-            size = max((root / target).stat().st_size, 1024)
-            weights[prefix] = weights.get(prefix, 0) + size
-
-        requested = (sum(weights.values()) + OPENGREP_SHARD_TARGET_BYTES - 1) // OPENGREP_SHARD_TARGET_BYTES
-        count = min(requested, len(weights), OPENGREP_MAX_SHARDS)
-        if count < 2:
-            return ((),)
-
-        shards = [[] for _ in range(count)]
-        shard_bytes = [0] * count
-        for prefix, size in sorted(weights.items(), key=lambda item: (-item[1], item[0])):
-            index = min(range(count), key=shard_bytes.__getitem__)
-            shards[index].append(prefix)
-            shard_bytes[index] += size
-        plan = tuple(tuple(sorted(shard)) for shard in shards)
-
-        remaining = targets.copy()
-        for prefixes in plan:
-            # Each prefix is ASCII and the remaining bytes are the flag and
-            # terminator. Keep the same bound for both the probe and scan.
-            if sum(len(prefix) + len("--include=/") + 1 for prefix in prefixes) > OPENGREP_MAX_INCLUDE_BYTES:
-                return ((),)
-            selected = set(self.list_shard_targets(str(root), prefixes))
-            if not selected or not selected <= remaining:
-                return ((),)
-            remaining.difference_update(selected)
-        return plan if not remaining else ((),)
-
     def scan_shard_with_raw_output(
         self, path: str, prefixes: tuple[str, ...],
     ) -> Tuple[List[Dict[str, Any]], str]:
@@ -1313,6 +1278,18 @@ class SemgrepScanner(ScannerWrapper):
         """Return usable shard findings and diagnostics for caller-side policy."""
         return self._scan_with_raw_output(
             path, require_complete_coverage=False, shard_prefixes=prefixes, retain_file_memory_warnings=True,
+        )
+
+    def scan_assigned_paths(
+        self, path: str, prefixes: tuple[str, ...], *, jobs: int, memory_mib: int,
+    ) -> Tuple[List[Dict[str, Any]], str]:
+        """Run caller-assigned targets with explicit engine limits."""
+        if (type(jobs) is not int or not 1 <= jobs <= MAX_SCANNER_CONCURRENCY
+                or type(memory_mib) is not int or not 1 <= memory_mib <= 8192):
+            self._fail("invalid_output")
+        return self._scan_with_raw_output(
+            path, require_complete_coverage=False, shard_prefixes=prefixes,
+            retain_file_memory_warnings=True, resources=(jobs, memory_mib),
         )
 
     def scan_with_raw_output(
@@ -1369,6 +1346,7 @@ class SemgrepScanner(ScannerWrapper):
     def _scan_with_raw_output(
         self, path: str, *, require_complete_coverage: bool, shard_prefixes: tuple[str, ...] | None,
         retain_file_memory_warnings: bool = False,
+        resources: tuple[int, int] | None = None,
     ) -> Tuple[List[Dict[str, Any]], str]:
         self.scan_coverage = None
         if not self.installed():
@@ -1377,7 +1355,7 @@ class SemgrepScanner(ScannerWrapper):
             raw_output_path = temp_file.name
         completed = False
         try:
-            arguments = self._scan_arguments(path, shard_prefixes)
+            arguments = self._scan_arguments(path, shard_prefixes, resources)
             print("semgrep: scan started (engine=opengrep, rules=local)", file=sys.stderr, flush=True)
             started = time.monotonic()
             result = subprocess.run(

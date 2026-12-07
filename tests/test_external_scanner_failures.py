@@ -841,6 +841,24 @@ def test_opengrep_shard_keeps_findings_after_file_memory_error(tmp_path, exit_co
         os.unlink(raw_path)
 
 
+def test_opengrep_shard_does_not_count_an_absolute_alias_as_an_unaffected_path(tmp_path):
+    scanner = SemgrepScanner()
+    relative = "src/file.go"
+
+    def run(command, **kwargs):
+        Path(command[command.index("--output") + 1]).write_text(json.dumps({
+            "results": [], "errors": [{"type": "OutOfMemory", "level": "warn", "path": relative}],
+            "paths": {"scanned": [str(tmp_path / relative)], "skipped": []},
+        }))
+        return subprocess.CompletedProcess(command, 2, "", "")
+
+    with patch.object(scanner, "is_installed", return_value=True), patch(
+        "sourcebastion.external_scanners.os.path.isdir", return_value=True,
+    ), patch("sourcebastion.external_scanners.subprocess.run", side_effect=run):
+        with pytest.raises(ScannerExecutionError, match="execution_failed"):
+            scanner.scan_shard_with_file_diagnostics(str(tmp_path), ("src",))
+
+
 @pytest.mark.parametrize(("memory", "cpu_quota", "expected_jobs", "expected_memory"), [
     (1024, "100000 100000", 1, 256),
     (7168, "400000 100000", 1, 512),

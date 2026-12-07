@@ -1447,6 +1447,16 @@ class SemgrepScanner(ScannerWrapper):
                 self._fail("invalid_output")
             memory_limited_paths = set()
             memory_count_known = True
+            root = Path(path).absolute()
+
+            def assigned_path(value):
+                target = Path(value)
+                if target.is_absolute():
+                    target = target.relative_to(root)
+                if not target.parts or ".." in target.parts:
+                    self._fail("invalid_output")
+                return target.as_posix()
+
             if errors:
                 counts = {}
                 known_types = {"PartialParsing", "ParseError", "Timeout", "OutOfMemory",
@@ -1461,7 +1471,9 @@ class SemgrepScanner(ScannerWrapper):
                         kind = "OutOfMemory"
                         skipped_path = error.get("path")
                         if isinstance(skipped_path, str) and skipped_path:
-                            memory_limited_paths.add(skipped_path)
+                            memory_limited_paths.add(
+                                assigned_path(skipped_path) if retain_file_memory_warnings else skipped_path
+                            )
                         else:
                             memory_count_known = False
                     if kind == "Rule parse error":
@@ -1490,7 +1502,7 @@ class SemgrepScanner(ScannerWrapper):
                 if (result.returncode in (0, 2) and level == "error" and error.get("code") == 2
                         and kind in ("AST builder error", "AstBuilderError")
                         and isinstance(error_path, str) and error_path):
-                    recoverable_error_paths.add(error_path)
+                    recoverable_error_paths.add(assigned_path(error_path) if retain_file_memory_warnings else error_path)
                     continue
                 if not isinstance(level, str) or level.lower() not in {"warn", "info"}:
                     self._fail("execution_failed")
@@ -1500,8 +1512,10 @@ class SemgrepScanner(ScannerWrapper):
             if result.returncode == 2:
                 scanned = paths.get("scanned") if isinstance(paths, dict) else None
                 if (not recoverable_error_paths or not isinstance(scanned, list)
-                        or any(not isinstance(item, str) or not item for item in scanned)
-                        or not set(scanned).difference(recoverable_error_paths)):
+                        or any(not isinstance(item, str) or not item for item in scanned)):
+                    self._fail("execution_failed")
+                scanned_paths = {assigned_path(item) for item in scanned} if retain_file_memory_warnings else set(scanned)
+                if not scanned_paths.difference(recoverable_error_paths):
                     self._fail("execution_failed")
             skipped = paths.get("skipped", []) if isinstance(paths, dict) else None
             reasons = {

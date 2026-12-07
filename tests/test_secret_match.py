@@ -1,10 +1,10 @@
 """M068 S02: Kingfisher beside Gitleaks, matched inside the scan.
 
-Covers each S02 deduplication gate on the matcher, Kingfisher's failure modes,
-and the Gitleaks value digests the match needs, with both tools faked.
+Covers Kingfisher's failure modes and the Gitleaks value digests the match
+needs, with both tools faked. The correlation policy itself is platform-owned
+(M066) and is covered by the platform's hosted matcher tests.
 """
 
-import itertools
 import json
 import secrets
 import string
@@ -14,123 +14,12 @@ from pathlib import Path
 import pytest
 
 from sourcebastion.external_scanners import GitleaksScanner, KingfisherScanner, ScannerExecutionError
-from sourcebastion.schema import compute_finding_id
-from sourcebastion.secret_match import KingfisherRow, ValueDigester, match, rule_family
+from sourcebastion.secret_match import ValueDigester
 
 
 def value():
     """A random stand-in for a secret, so a leak can't hide behind a fixed string."""
     return "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(32))
-
-
-def gitleaks_finding(path, line, rule="generic-api-key"):
-    rule_id = rule
-    return {"rule_id": rule_id, "file": path, "line": line, "scanner": "gitleaks",
-            "finding_id": compute_finding_id(rule_id, path, line)}
-
-
-# Matcher ---------------------------------------------------------------------
-
-def test_one_occurrence_both_detectors_find_is_one_finding_under_the_gitleaks_identity():
-    digest, secret = ValueDigester(), value()
-    found = gitleaks_finding("app.py", 3)
-    annotated, only = match([found], [digest(secret)],
-                            [KingfisherRow("brave-search-api-key", "app.py", 3, 8, digest(secret))])
-    assert only == []
-    assert annotated == [{**found, "detector_sources": ["gitleaks", "kingfisher"]}]
-
-
-def test_two_values_on_one_line_stay_two_findings():
-    digest, first, second = ValueDigester(), value(), value()
-    annotated, only = match([gitleaks_finding("app.py", 3)], [digest(first)],
-                            [KingfisherRow("brave-search-api-key", "app.py", 3, 40, digest(second))])
-    assert annotated[0]["detector_sources"] == ["gitleaks"]
-    assert [finding["rule_id"] for finding in only] == ["kingfisher:brave-search-api-key"]
-
-
-
-def test_values_that_differ_only_in_whitespace_are_distinct():
-    """Each detector's value is hashed exactly: trimming made these one occurrence."""
-    digest, secret = ValueDigester(), value()
-    assert digest(secret) != digest(secret + " ") and digest(secret) != digest(" " + secret)
-    annotated, only = match([gitleaks_finding("app.py", 3)], [digest(secret + " ")],
-                            [KingfisherRow("brave-search-api-key", "app.py", 3, 8, digest(secret))])
-    assert annotated[0]["detector_sources"] == ["gitleaks"]
-    assert [finding["rule_id"] for finding in only] == ["kingfisher:brave-search-api-key"]
-    assert digest("") is None and digest(None) is None
-
-def test_two_kingfisher_only_values_of_one_rule_on_one_line_get_distinct_stable_identities():
-    def rows(digest):
-        return [KingfisherRow("twitter-api-key", "a.py", 2, column, digest(value())) for column in (50, 7)]
-
-    first = match([], [], rows(ValueDigester()))[1]
-    repeat = match([], [], rows(ValueDigester()))[1]
-    assert [finding["rule_id"] for finding in first] == ["kingfisher:twitter-api-key",
-                                                         "kingfisher:twitter-api-key#2"]
-    assert len({finding["finding_id"] for finding in first}) == 2
-    assert [finding["finding_id"] for finding in first] == [finding["finding_id"] for finding in repeat]
-
-
-def test_one_value_in_two_places_stays_two_findings():
-    digest, secret = ValueDigester(), value()
-    annotated, only = match([gitleaks_finding("a.py", 1)], [digest(secret)], [
-        KingfisherRow("brave-search-api-key", "a.py", 1, 0, digest(secret)),
-        KingfisherRow("brave-search-api-key", "b.py", 5, 0, digest(secret)),
-    ])
-    assert annotated[0]["detector_sources"] == ["gitleaks", "kingfisher"]
-    assert [(finding["file"], finding["line"]) for finding in only] == [("b.py", 5)]
-
-
-def test_an_ambiguous_pair_stays_two_findings():
-    digest, secret = ValueDigester(), value()
-    # Same value on another line, and a value neither side could read.
-    annotated, only = match([gitleaks_finding("a.py", 1), gitleaks_finding("a.py", 9)],
-                            [digest(secret), None], [
-        KingfisherRow("brave-search-api-key", "a.py", 2, 0, digest(secret)),
-        KingfisherRow("brave-search-api-key", "a.py", 9, 0, None),
-    ])
-    assert [finding["detector_sources"] for finding in annotated] == [["gitleaks"], ["gitleaks"]]
-    assert [(finding["file"], finding["line"]) for finding in only] == [("a.py", 2), ("a.py", 9)]
-
-
-def test_order_never_changes_the_result():
-    digest = ValueDigester()
-    shared, other = value(), value()
-    gitleaks = [(gitleaks_finding("a.py", 1), digest(shared)), (gitleaks_finding("b.py", 4), digest(other))]
-    rows = [KingfisherRow("brave-search-api-key", "a.py", 1, 0, digest(shared)),
-            KingfisherRow("twitter-api-key", "c.py", 2, 9, digest(value())),
-            KingfisherRow("twitter-api-key", "c.py", 2, 1, digest(value()))]
-    results = set()
-    for g in itertools.permutations(gitleaks):
-        for r in itertools.permutations(rows):
-            annotated, only = match([f for f, _ in g], [d for _, d in g], list(r))
-            annotated.sort(key=lambda finding: finding["finding_id"])
-            results.add(json.dumps([annotated, only], sort_keys=True))
-    assert len(results) == 1
-
-
-def test_only_provider_specific_kingfisher_only_findings_are_kept_but_any_rule_confirms():
-    digest, secret = ValueDigester(), value()
-    annotated, only = match([gitleaks_finding("a.py", 1)], [digest(secret)], [
-        KingfisherRow("generic-credential-uri", "a.py", 1, 0, digest(secret)),
-        KingfisherRow("private-key", "k.pem", 1, 0, digest(value())),
-        KingfisherRow("generic-credential-uri", "b.py", 1, 0, digest(value())),
-        KingfisherRow("mapbox-api-token", "c.py", 1, 0, digest(value())),
-    ])
-    assert annotated[0]["detector_sources"] == ["gitleaks", "kingfisher"]
-    assert [finding["rule_id"] for finding in only] == ["kingfisher:mapbox-api-token"]
-    assert only[0]["assessment"] == "not_assessed"
-    assert only[0]["finding_id"] == compute_finding_id("kingfisher:mapbox-api-token", "c.py", 1)
-
-
-def test_rule_families_follow_d18():
-    assert {rule: rule_family(rule) for rule in (
-        "twitter-api-key", "secrets/openrouter", "generic-credential-uri", "jwt", "private-key",
-        "kingfisher.connection-string.password.unquoted", "betterleaks.generic-api-key", "curl-auth-header",
-    )} == {"twitter-api-key": "provider", "secrets/openrouter": "provider",
-           "generic-credential-uri": "generic", "jwt": "format", "private-key": "format",
-           "kingfisher.connection-string.password.unquoted": "format",
-           "betterleaks.generic-api-key": "generic", "curl-auth-header": "format"}
 
 
 # Kingfisher wrapper -----------------------------------------------------------

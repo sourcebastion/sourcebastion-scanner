@@ -7,7 +7,6 @@ import pytest
 
 from sourcebastion.inventory import canonical_reader as reader
 from sourcebastion.inventory.contract import Inventory, canonical_bytes
-from sourcebastion.inventory.row_projection import project_rows
 from tests.test_inventory_contract import inventory, occurrence
 
 
@@ -20,12 +19,10 @@ def read(raw, **kwargs):
     )
 
 
-def test_exact_canonical_roundtrip_and_typed_projection():
+def test_exact_canonical_roundtrip():
     raw = canonical_bytes(inventory(occurrences=(occurrence(),)))
     value = read(raw)
     assert type(value) is Inventory and canonical_bytes(value) == raw
-    projected = project_rows(value, max_rows=100, max_bytes=1024**2, check=lambda: None)
-    assert projected.inventory_sha256 == hashlib.sha256(raw).hexdigest()
 
 
 def test_large_inventory_requires_explicit_controller_capacity():
@@ -43,7 +40,7 @@ def test_large_inventory_requires_explicit_controller_capacity():
         read(standard, capacity_profile=LARGE_PROFILE)
 
 
-def test_current_nuget_producer_keeps_occurrences_and_selectors_through_storage_projection(tmp_path):
+def test_current_nuget_producer_keeps_occurrences_and_selectors_through_canonical_read(tmp_path):
     """S03's newer contract must survive the S05 reader, without purl joins."""
     from tests.test_inventory_nuget_composition import package, run, write
 
@@ -62,20 +59,14 @@ def test_current_nuget_producer_keeps_occurrences_and_selectors_through_storage_
     original = run(tmp_path)
     raw = canonical_bytes(original)
     value = read(raw)
-    projected = project_rows(value, max_rows=100, max_bytes=1024**2, check=lambda: None)
-    occurrences = [json.loads(row.detail) for row in projected.rows if row.table == "occurrence"]
-    selectors = [
-        json.loads(row.detail) for row in projected.rows if row.table == "evidence" and row.key[0] == "selector"
-    ]
-    assert len(occurrences) == len({row["id"] for row in occurrences}) == 4
-    assert len({row["purl"] for row in occurrences}) == 2
-    assert {row["analysis_scope_id"] for row in occurrences} == {
+    assert len(value.occurrences) == len({row.id for row in value.occurrences}) == 4
+    assert len({row.purl for row in value.occurrences}) == 2
+    assert {row.analysis_scope_id for row in value.occurrences} == {
         item.analysis_scope_id for item in original.occurrences
     }
-    assert sorted(selectors, key=lambda row: row["id"]) == sorted(
-        [item.model_dump(mode="json") for item in original.dependency_selectors], key=lambda row: row["id"]
-    )
-    assert len(selectors) == 2 and all(row["dialect"] == "nuget-release-range-1" for row in selectors)
+    assert value.dependency_selectors == original.dependency_selectors
+    assert len(value.dependency_selectors) == 2
+    assert all(row.dialect == "nuget-release-range-1" for row in value.dependency_selectors)
     assert canonical_bytes(value) == raw and value.coverage.graph == original.coverage.graph == "partial"
 
 

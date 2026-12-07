@@ -424,7 +424,7 @@ def _semgrep_report(tmp_path, payload, *, require_complete_coverage=False, retur
         patch("sourcebastion.external_scanners.subprocess.run", side_effect=write_report),
     ):
         if sharded:
-            return scanner.scan_shard_with_raw_output(str(tmp_path), ())
+            return scanner.scan_assigned_paths(str(tmp_path), (), jobs=4, memory_mib=1024)
         return scanner.scan_with_raw_output(str(tmp_path), require_complete_coverage=require_complete_coverage)
 
 
@@ -696,12 +696,8 @@ def test_semgrep_subprocesses_ignore_inherited_online_settings(tmp_path, monkeyp
         os.unlink(raw_path)
 
 
-@pytest.mark.parametrize("rule_heap", ["1024", "4048"])
-def test_opengrep_shard_selection_and_scan_share_engine_arguments(tmp_path, monkeypatch, rule_heap):
-    if rule_heap == "4048":
-        monkeypatch.setenv("SOURCEBASTION_HOSTED_OPENGREP_HEAP", rule_heap)
-    else:
-        monkeypatch.delenv("SOURCEBASTION_HOSTED_OPENGREP_HEAP", raising=False)
+@pytest.mark.parametrize("rule_heap", [1024, 4048])
+def test_opengrep_shard_selection_and_scan_share_target_arguments(tmp_path, rule_heap):
     scanner = SemgrepScanner()
     source_file = tmp_path / "drivers" / "net" / "test.c"
     source_file.parent.mkdir(parents=True)
@@ -721,11 +717,17 @@ def test_opengrep_shard_selection_and_scan_share_engine_arguments(tmp_path, monk
         "sourcebastion.external_scanners.os.path.isdir", return_value=True,
     ), patch("sourcebastion.external_scanners.subprocess.run", side_effect=run):
         assert scanner.list_shard_targets(str(tmp_path), ("drivers/net",)) == ["drivers/net/test.c"]
-        findings, raw_path = scanner.scan_shard_with_raw_output(str(tmp_path), ("drivers/net",))
+        findings, raw_path = scanner.scan_assigned_paths(str(tmp_path), ("drivers/net",), jobs=4, memory_mib=rule_heap)
     try:
         assert findings == []
         listing, scan = commands
-        assert listing[:listing.index("--x-ls")] == scan[:scan.index("--verbose")]
+        assert [
+            flag for flag in listing[:listing.index("--x-ls")]
+            if not flag.startswith(("--jobs=", "--max-memory="))
+        ] == [
+            flag for flag in scan[:scan.index("--verbose")]
+            if not flag.startswith(("--jobs=", "--max-memory="))
+        ]
         assert {"--jobs=4", f"--max-memory={rule_heap}", "--include=/drivers/net"} <= set(scan)
     finally:
         os.unlink(raw_path)
@@ -740,6 +742,27 @@ def test_opengrep_shard_requires_a_literal_relative_prefix(tmp_path, prefix):
     run.assert_not_called()
 
 
+def test_assigned_opengrep_paths_use_caller_supplied_limits(tmp_path, monkeypatch):
+    scanner = SemgrepScanner()
+    monkeypatch.setenv("SOURCEBASTION_HOSTED_OPENGREP_HEAP", "invalid-for-legacy-interface")
+
+    def run(command, **kwargs):
+        assert {"--jobs=3", "--max-memory=2048", "--include=/src"} <= set(command)
+        Path(command[command.index("--output") + 1]).write_text(
+            '{"results": [], "errors": [], "paths": {"skipped": []}}'
+        )
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    with patch.object(scanner, "is_installed", return_value=True), patch(
+        "sourcebastion.external_scanners.os.path.isdir", return_value=True,
+    ), patch("sourcebastion.external_scanners.subprocess.run", side_effect=run):
+        findings, raw = scanner.scan_assigned_paths(str(tmp_path), ("src",), jobs=3, memory_mib=2048)
+    try:
+        assert findings == []
+    finally:
+        os.unlink(raw)
+
+
 @pytest.mark.parametrize("returned_path", ["relative.c", "../outside.c", "missing.c"])
 def test_opengrep_shard_listing_cannot_add_paths_outside_the_checkout(tmp_path, returned_path):
     scanner = SemgrepScanner()
@@ -752,42 +775,6 @@ def test_opengrep_shard_listing_cannot_add_paths_outside_the_checkout(tmp_path, 
     ):
         with pytest.raises(ScannerExecutionError, match="invalid_output"):
             scanner.list_shard_targets(str(tmp_path))
-
-
-def test_opengrep_plans_by_target_bytes_and_checks_the_exact_partition(tmp_path):
-    scanner = SemgrepScanner()
-    sizes = {"a/one/main.c": 184, "b/two/main.c": 180, "c/three/main.c": 164, "main.c": 128}
-    for relative, mib in sizes.items():
-        path = tmp_path / relative
-        path.parent.mkdir(exist_ok=True, parents=True)
-        with path.open("xb") as stream:
-            stream.truncate(mib * 1024**2)
-
-    def list_targets(_path, prefixes=()):
-        return [name for name in sizes if not prefixes or any(
-            name == prefix or name.startswith(prefix + "/") for prefix in prefixes
-        )]
-
-    with patch.object(scanner, "list_shard_targets", side_effect=list_targets) as discovery:
-        plan = scanner.plan_shards(str(tmp_path))
-    assert plan == (("a/one",), ("b/two",), ("c/three", "main.c"))
-    assert discovery.call_count == 4
-
-
-@pytest.mark.parametrize("second_selection", [
-    ["b/two/main.c", "a/one/main.c"],
-    [],
-])
-def test_opengrep_keeps_whole_tree_if_the_filters_overlap_or_drop_targets(tmp_path, second_selection):
-    scanner = SemgrepScanner()
-    paths = ["a/one/main.c", "b/two/main.c"]
-    for relative in paths:
-        path = tmp_path / relative
-        path.parent.mkdir(exist_ok=True, parents=True)
-        with path.open("xb") as stream:
-            stream.truncate(180 * 1024**2)
-    with patch.object(scanner, "list_shard_targets", side_effect=[paths, paths[:1], second_selection]):
-        assert scanner.plan_shards(str(tmp_path)) == ((),)
 
 
 @pytest.mark.parametrize("stderr,errors", [
@@ -807,9 +794,7 @@ def test_opengrep_shard_rejects_unattributed_memory_error(tmp_path, stderr, erro
         "sourcebastion.external_scanners.os.path.isdir", return_value=True,
     ), patch("sourcebastion.external_scanners.subprocess.run", side_effect=run):
         with pytest.raises(ScannerExecutionError, match="execution_failed"):
-            scanner.scan_shard_with_raw_output(str(tmp_path), ("drivers/net",))
-        with pytest.raises(ScannerExecutionError, match="execution_failed"):
-            scanner.scan_shard_with_file_diagnostics(str(tmp_path), ("drivers/net",))
+            scanner.scan_assigned_paths(str(tmp_path), ("drivers/net",), jobs=4, memory_mib=1024)
 
 
 @pytest.mark.parametrize("exit_code", [0, 2])
@@ -831,9 +816,9 @@ def test_opengrep_shard_keeps_findings_after_file_memory_error(tmp_path, exit_co
     with patch.object(scanner, "is_installed", return_value=True), patch(
         "sourcebastion.external_scanners.os.path.isdir", return_value=True,
     ), patch("sourcebastion.external_scanners.subprocess.run", side_effect=run):
-        with pytest.raises(ScannerExecutionError, match="execution_failed"):
-            scanner.scan_shard_with_raw_output(str(tmp_path), ("drivers/net",))
-        findings, raw_path = scanner.scan_shard_with_file_diagnostics(str(tmp_path), ("drivers/net",))
+        findings, raw_path = scanner.scan_assigned_paths(
+            str(tmp_path), ("drivers/net",), jobs=4, memory_mib=1024,
+        )
     try:
         assert [finding["rule_id"] for finding in findings] == ["fixture.rule"]
         assert scanner.scan_coverage["memory_limit_skips"] == 1
@@ -856,7 +841,7 @@ def test_opengrep_shard_does_not_count_an_absolute_alias_as_an_unaffected_path(t
         "sourcebastion.external_scanners.os.path.isdir", return_value=True,
     ), patch("sourcebastion.external_scanners.subprocess.run", side_effect=run):
         with pytest.raises(ScannerExecutionError, match="execution_failed"):
-            scanner.scan_shard_with_file_diagnostics(str(tmp_path), ("src",))
+            scanner.scan_assigned_paths(str(tmp_path), ("src",), jobs=4, memory_mib=1024)
 
 
 @pytest.mark.parametrize(("memory", "cpu_quota", "expected_jobs", "expected_memory"), [

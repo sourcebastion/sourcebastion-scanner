@@ -6,7 +6,6 @@ import pytest
 from pydantic import ValidationError
 
 from sourcebastion.inventory.contract import InputCoverage, Inventory, canonical_bytes
-from sourcebastion.inventory.row_projection import project_rows
 from sourcebastion.inventory.registry import DiscoveryConfig
 from tests.test_inventory_gradle_composition import run
 
@@ -39,14 +38,6 @@ def test_multiple_evidenced_projects_retain_input_domains_and_root_bindings(tmp_
         assert row.ecosystem == "pypi" and row.enumeration == "complete"
         assert len(row.root_ids) == len(row.analysis_scope_ids) == 1
     assert len({row.root_ids for row in result.coverage.inputs}) == 2
-    projected = project_rows(result, max_rows=1000, max_bytes=2**20, check=lambda: None)
-    input_rows = [row for row in projected.rows if row.table == "input"]
-    links = [dict(row.columns) for row in projected.rows if row.table == "input_context"]
-    assert all(dict(row.columns)["ecosystem"] == "pypi" for row in input_rows)
-    for row in input_rows:
-        columns = dict(row.columns)
-        evidence = json.loads(row.detail)
-        assert {link["root_id"] for link in links if link["parent_id"] == columns["canonical_id"] and link["context_kind"] == "root"} == set(evidence["root_ids"])
 
 
 @pytest.mark.parametrize("updates", [

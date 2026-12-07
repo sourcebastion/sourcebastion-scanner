@@ -1,5 +1,9 @@
 ## Unreleased
 
+## [2.2.7] - 2026-12-07
+
+- Expose usable indexed OpenGrep findings and file-level memory diagnostics for platform-controlled publication. Keep the existing strict scanner interface and resource profile.
+
 ## [2.2.6] - 2026-12-05
 
 - Add an explicit staging profile for large dependency inventory. It supports

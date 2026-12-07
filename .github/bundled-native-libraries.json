@@ -4,9 +4,9 @@
     "musllinux_1_2_x86_64": [
       {
         "distribution": "cryptography",
-        "version": "51.0.0",
-        "wheel": "cryptography-51.0.0-cp311-abi3-musllinux_1_2_x86_64.whl",
-        "wheel_sha256": "d44b24206285d3dd974b72a46656a2d396bc209695df22146771540ff16ecc10",
+        "version": "51.0.1",
+        "wheel": "cryptography-51.0.1-cp311-abi3-musllinux_1_2_x86_64.whl",
+        "wheel_sha256": "cd58d026106a02004e3ddb0e4c117ae6dcd84efb2db406d5732e6410580d5dc9",
         "path": "cryptography.libs/libgcc_s-0cd532bd.so.1",
         "bytes": 183337,
         "sha256": "42b5f2c8ca13e5e173d837f5117a04b6c042437548112bde7879251ae8dcff8f"
@@ -177,9 +177,9 @@
     "musllinux_1_2_aarch64": [
       {
         "distribution": "cryptography",
-        "version": "51.0.0",
-        "wheel": "cryptography-51.0.0-cp311-abi3-musllinux_1_2_aarch64.whl",
-        "wheel_sha256": "53abe5f651e5413469c7b67dc4ee0a39b856c63474d0600feb7df17dcd786235",
+        "version": "51.0.1",
+        "wheel": "cryptography-51.0.1-cp311-abi3-musllinux_1_2_aarch64.whl",
+        "wheel_sha256": "4378e87a8501905bbc787de83e54bc6e443e414733a761d121f565d6627d75ac",
         "path": "cryptography.libs/libgcc_s-2d945d6c.so.1",
         "bytes": 203337,
         "sha256": "35d3a03b621ff2ba18dcf4a727cd42b016b5ae332f37fb963c2a3f5744e1c046"

@@ -1,5 +1,9 @@
 ## Unreleased
 
+## [2.2.8] - 2026-12-07
+
+M066 ownership closeout: remove hosted OpenGrep planning, the inventory row projector and the cross-detector correlation matcher from the public scanner. The private platform now owns hosted shard planning, row projection and correlation policy. No scan result format change.
+
 ## [2.2.7] - 2026-12-07
 
 - Expose usable indexed OpenGrep findings and file-level memory diagnostics for platform-controlled publication. Keep the existing strict scanner interface and resource profile.

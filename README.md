@@ -148,6 +148,10 @@ The built-in Rails pack remains available through `--rules ruby`. Existing
 reports, component selections, and timeout settings continue to use the
 `semgrep` identifier for the SAST component.
 
+The [terms register](docs/terms-register.md) records every engine, rule pack,
+feed and bundled binary with its pin, license, source and duties, and is updated
+whenever a version bump changes a license or adds a component.
+
 ---
 
 ## Known Limitations

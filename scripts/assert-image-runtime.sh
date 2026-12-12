@@ -56,6 +56,18 @@ for name in ("LICENSE", "COPYRIGHT", "NOTICE.md"):
     assert (engine_notices / name).stat().st_size > 0, f"missing OpenGrep {name}"
 manifest = json.loads((notices / "manifest.json").read_text())
 assert manifest == json.loads(sys.argv[3]), "wrong retained notice manifest"
+# Every bundled scanner tool must carry a retained license notice. gitleaks and
+# Grype are pinned by version; KICS is pinned by image digest and keyed by its
+# release version. This closes the gap where a new bundled binary could ship
+# without a notice and still pass presence-only checks.
+pins = json.loads(sys.argv[4])
+for tool in ("gitleaks", "grype"):
+    component = next((c for c in manifest["components"]
+                      if c["id"] == f"{tool}-{pins[tool]['version']}"), None)
+    assert component is not None and "LICENSE" in component["license_files"], \
+        f"bundled tool lacks retained notice: {tool}"
+assert any(c["id"].startswith("kics-") and "LICENSE" in c["license_files"]
+           for c in manifest["components"]), "bundled KICS lacks retained notice"
 availability = hashlib.sha256((notices / "SOURCE-AVAILABILITY.md").read_bytes()).hexdigest()
 assert availability == sys.argv[5].split()[0], "wrong source directions"
 covered = set()

@@ -681,6 +681,53 @@ class GitleaksScanner(ScannerWrapper):
         issues, _ = self.scan_with_raw_output(path)
         return issues
 
+    def scan_openclaw_current_tree(self, source_root: str) -> List[Dict[str, Any]]:
+        """Trusted hosted caller only: opt in for an independently identified OpenClaw tree."""
+        from sourcebastion.openclaw_evidence import annotate, read_matches
+
+        self.value_digests = None
+        root = Path(source_root).absolute()
+        if not self.installed():
+            self._fail("not_installed")
+        if (self.version != "8.30.1" or os.path.lexists(root / ".gitleaks.toml")
+                or any(name in os.environ for name in ("GITLEAKS_CONFIG", "GITLEAKS_CONFIG_TOML"))):
+            return self.scan_current_tree(source_root)
+
+        command = ["gitleaks", "dir", str(root), "--report-path", "-", "--report-format", "json",
+                   "--no-banner"]
+        ignore = root / ".gitleaksignore"
+        if ignore.is_file():
+            command.extend(["--gitleaks-ignore-path", str(ignore)])
+        started = time.time_ns()
+        failure = None
+        try:
+            # stdout is a private pipe, never a report file, log or observer input.
+            result = subprocess.run(command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                    timeout=self._budget("scan"))
+            if result.returncode not in (0, 1):
+                failure = "execution_failed"
+            else:
+                matches, candidates, self.value_digests = read_matches(
+                    result.stdout, root, self.value_digester, _scoped_result_path)
+                if bool(result.returncode) != bool(matches):
+                    failure = "invalid_output"
+        except subprocess.TimeoutExpired:
+            failure = "scan_timeout"
+        except ScannerExecutionError:
+            raise
+        except Exception:
+            failure = "invalid_output"
+        finally:
+            result = None
+        if failure:
+            self.value_digests = None
+            self._fail(failure)
+        issues = [self._finding(match, match["File"]) for match in matches]
+        annotate(issues, candidates)
+        if self.redacted_report_observer is not None:
+            self.redacted_report_observer(str(root), matches, issues, scan_started_ns=started)
+        return issues
+
     def scan_current_tree(self, source_root: str) -> List[Dict[str, Any]]:
         """Scan the complete current tree for the portable scan contract."""
         repository_config = Path(source_root) / ".gitleaks.toml"
@@ -846,21 +893,7 @@ class GitleaksScanner(ScannerWrapper):
                     finding_path = _scoped_result_path(finding_path, Path(path))
                 if digest_values:
                     observations.append((finding_path, match))
-                entropy = match.get("Entropy")
-                finding = {
-                    "type": "Secrets",
-                    "rule_id": match.get("RuleID", "exposed-secret"),
-                    "title": f"Exposed {match.get('RuleID', 'Secret')}",
-                    "description": "Potential secret found; detected value redacted.",
-                    "file": finding_path,
-                    "line": match.get("StartLine", 1),
-                    "severity": "critical",
-                    "scanner": "gitleaks",
-                    "gitleaks_entropy": entropy if type(entropy) in (int, float) and 0 <= entropy <= 8 else None,
-                }
-                finding = self._add_v2_fields(finding, "hardcoded-secret")
-                finding = self._add_ai_remediation_fields(finding, match)
-                issues.append(finding)
+                issues.append(self._finding(match, finding_path))
 
             if digest_values:
                 self.value_digests = self._digest_values(path, config_path, ignore_path, observations)
@@ -883,6 +916,21 @@ class GitleaksScanner(ScannerWrapper):
                     os.unlink(raw_output_path)
                 except OSError:
                     pass
+
+    def _finding(self, match, finding_path):
+        entropy = match.get("Entropy")
+        finding = {
+            "type": "Secrets",
+            "rule_id": match.get("RuleID", "exposed-secret"),
+            "title": f"Exposed {match.get('RuleID', 'Secret')}",
+            "description": "Potential secret found; detected value redacted.",
+            "file": finding_path,
+            "line": match.get("StartLine", 1),
+            "severity": "critical",
+            "scanner": "gitleaks",
+            "gitleaks_entropy": entropy if type(entropy) in (int, float) and 0 <= entropy <= 8 else None,
+        }
+        return self._add_ai_remediation_fields(self._add_v2_fields(finding, "hardcoded-secret"), match)
 
 
 class KingfisherScanner(ScannerWrapper):

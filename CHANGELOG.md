@@ -4,6 +4,8 @@
 
 Add opt-in one-pass OpenClaw FP-001 evidence for hosted Gitleaks 8.30.1 scans, retaining same-line controls. Include Gitleaks and Grype license notices and the terms register.
 
+Hosted workers can now opt in to a read-only Gitleaks image volume. The version probe and scan use the same absolute executable path, with no fallback to the bundled binary.
+
 ## [2.2.8] - 2026-12-07
 
 M066 ownership closeout: remove hosted OpenGrep planning, the inventory row projector and the cross-detector correlation matcher from the public scanner. The private platform now owns hosted shard planning, row projection and correlation policy. No scan result format change.

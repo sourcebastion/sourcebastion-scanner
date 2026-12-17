@@ -40,6 +40,37 @@ def row(**changes):
                  "Match": f'cache_key":"{CACHE}"'}, **changes)
 
 
+@pytest.mark.parametrize("custom", [False, True])
+def test_hosted_volume_controls_probe_and_scan(monkeypatch, tmp_path, custom):
+    for name in ("GITLEAKS_CONFIG", "GITLEAKS_CONFIG_TOML"):
+        monkeypatch.delenv(name, raising=False)
+    if custom:
+        (tmp_path / ".gitleaks.toml").touch()
+    calls = []
+
+    def run(command, **kwargs):
+        assert command[0] == "/opt/scanners/gitleaks/usr/bin/gitleaks"
+        calls.append(command[1])
+        if command[1] == "version":
+            return subprocess.CompletedProcess(command, 0, "v8.30.1")
+        report_path = command[command.index("--report-path") + 1]
+        if custom:
+            assert "--config" in command
+            with open(report_path, "w") as stream:
+                stream.write("[]")
+        else:
+            assert report_path == "-"
+        return subprocess.CompletedProcess(command, 0, b"[]")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    tool = GitleaksScanner()
+    tool.use_hosted_volume()
+    assert tool.scan_openclaw_current_tree(str(tmp_path)) == []
+    assert calls == ["version", "dir"]
+    with pytest.raises(ValueError, match="already probed"):
+        tool.use_hosted_volume()
+
+
 def test_single_pass_preserves_same_line_control(scanner, monkeypatch, tmp_path):
     rows = [row(), row(StartColumn=108, EndColumn=150, Secret=CONTROL, Match=f'api_key":"{CONTROL}"')]
     report(monkeypatch, json.dumps(rows).encode())

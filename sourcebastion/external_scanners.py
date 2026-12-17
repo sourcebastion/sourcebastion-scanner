@@ -587,6 +587,13 @@ class GitleaksScanner(ScannerWrapper):
     """Wrapper for gitleaks secrets detection"""
 
     component_name = "gitleaks"
+    executable = "gitleaks"
+
+    def use_hosted_volume(self) -> None:
+        """Trusted controller only, before probing. Never search PATH on failure."""
+        if getattr(self, "_installed", None) is not None:
+            raise ValueError("Gitleaks already probed")
+        self.executable = "/opt/scanners/gitleaks/usr/bin/gitleaks"
     # Trusted in-process consumers can observe redacted current-tree matches
     # while the corresponding read-only source snapshot is still available.
     redacted_report_observer = None
@@ -623,7 +630,7 @@ class GitleaksScanner(ScannerWrapper):
         """Check if gitleaks is installed"""
         try:
             result = subprocess.run(
-                ["gitleaks", "version"],
+                [self.executable, "version"],
                 capture_output=True,
                 check=True,
                 text=True,
@@ -652,7 +659,7 @@ class GitleaksScanner(ScannerWrapper):
         try:
             with tempfile.TemporaryDirectory(prefix="sourcebastion-values-") as private:
                 report = os.path.join(private, "gitleaks.json")
-                command = ["gitleaks", "dir", path, "--report-path", report, "--report-format", "json"]
+                command = [self.executable, "dir", path, "--report-path", report, "--report-format", "json"]
                 if config_path is not None:
                     command.extend(["--config", config_path])
                 if ignore_path is not None:
@@ -693,7 +700,7 @@ class GitleaksScanner(ScannerWrapper):
                 or any(name in os.environ for name in ("GITLEAKS_CONFIG", "GITLEAKS_CONFIG_TOML"))):
             return self.scan_current_tree(source_root)
 
-        command = ["gitleaks", "dir", str(root), "--report-path", "-", "--report-format", "json",
+        command = [self.executable, "dir", str(root), "--report-path", "-", "--report-format", "json",
                    "--no-banner"]
         ignore = root / ".gitleaksignore"
         if ignore.is_file():
@@ -828,7 +835,7 @@ class GitleaksScanner(ScannerWrapper):
         try:
             if current_tree:
                 command = [
-                    "gitleaks",
+                    self.executable,
                     "dir",
                     path,
                     "--report-path",
@@ -843,7 +850,7 @@ class GitleaksScanner(ScannerWrapper):
                     command.extend(["--gitleaks-ignore-path", ignore_path])
             else:
                 command = [
-                    "gitleaks",
+                    self.executable,
                     "detect",
                     "--source",
                     path,

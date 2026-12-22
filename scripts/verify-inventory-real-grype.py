@@ -22,7 +22,7 @@ ADVISORIES = Path("/advisories")
 OUTPUT = Path("/out")
 STDOUT_BYTES = 2 * 1024 * 1024
 STDERR_BYTES = 256 * 1024
-ADVISORY_BYTES = 4 * 1024**3
+ADVISORY_BYTES = 8 * 1024**3
 
 
 def render(value):

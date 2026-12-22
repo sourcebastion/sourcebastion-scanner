@@ -95,6 +95,9 @@ def extract_s01(archive, output, architecture):
             raise ValueError("frozen-s01-archive-digest-mismatch")
 
 
+ADVISORY_BYTES = 8 * 1024**3
+
+
 def advisory_files(root):
     """Hash a finite regular-file generation; never follow links or admit paths."""
     result, total = {}, 0
@@ -103,14 +106,12 @@ def advisory_files(root):
         if stat.S_ISDIR(info.st_mode):
             continue
         relative = path.relative_to(root).as_posix()
-        # The reviewed consumer bounds the entire advisory generation to 4GiB.
-        # Current upstream vulnerability.db is over 3GiB; a separate 2GiB
-        # per-file ceiling incorrectly refuses an otherwise admitted generation.
-        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 4 * 1024**3
+        # A single database may use almost the entire generation budget.
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > ADVISORY_BYTES
                 or len(result) >= 16 or any(part in {"", ".", ".."} for part in PurePosixPath(relative).parts)):
             raise ValueError("shared-advisory-file-refused")
         total += info.st_size
-        if total > 4 * 1024**3:
+        if total > ADVISORY_BYTES:
             raise ValueError("shared-advisory-size-bound")
         with path.open("rb") as stream:
             result[relative] = {"sha256": hashlib.file_digest(stream, "sha256").hexdigest(), "bytes": info.st_size}

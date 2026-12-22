@@ -152,6 +152,7 @@ def test_advisory_alias_requires_exact_structured_id_and_namespace(probe):
 
 
 def test_advisory_aggregate_byte_ceiling(probe, tmp_path, monkeypatch):
+    assert probe.ADVISORY_BYTES == 8 * 1024**3
     (tmp_path / "snapshot.json").write_bytes(b"{}")
     (tmp_path / "6").mkdir()
     (tmp_path / "6/vulnerability.db").write_bytes(b"database")

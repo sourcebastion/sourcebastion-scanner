@@ -14,7 +14,7 @@ prepared Grype 0.119.0 executable digest/size and the exact maintained advisory
 generation's file paths, digests, sizes, schema and build identity. It is not
 deserialized from a project configuration. Executable and advisory paths are
 fixed controller constants. The advisory tree admits at most32 files,
-32 directories, depth8 and4GiB; its snapshot is at most2MiB. These are runtime
+32 directories, depth 8 and 8 GiB; its snapshot is at most 2 MiB. These are runtime
 preparation input bounds, separate from project parsing and artifact retention.
 
 Runtime admission holds the binary and every advisory file/directory open,

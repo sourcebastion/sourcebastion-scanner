@@ -1,5 +1,13 @@
 ## Unreleased
 
+## [2.2.10] - 2026-12-22
+
+### What's Changed
+* Task: M077/S02/T02 Raise the Grype advisory generation ceiling to 8 GiB by @jfelten in https://github.com/sourcebastion/sourcebastion-scanner/pull/282
+
+
+**Full Changelog**: https://github.com/sourcebastion/sourcebastion-scanner/compare/v2.2.9...v2.2.10
+
 ## [2.2.9] - 2026-12-17
 
 Add opt-in one-pass OpenClaw FP-001 evidence for hosted Gitleaks 8.30.1 scans, retaining same-line controls. Include Gitleaks and Grype license notices and the terms register.

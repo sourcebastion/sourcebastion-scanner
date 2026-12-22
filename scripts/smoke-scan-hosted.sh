@@ -74,6 +74,16 @@ docker run --rm --init --no-healthcheck --user "$(id -u):$(id -g)" \
 # heads. Baseline proof code runs with its own matching installed module map.
 if [[ -n "${SOURCEBASTION_UPGRADE_BASE_IMAGE:-}" ]]; then
   : "${SOURCEBASTION_UPGRADE_BASE_CHECKOUT:?baseline checkout required}"
+  # Bridge the 4 GiB verifier during the upgrade. Keep the original image,
+  # checkout and module checks. Share the probe only for a ceiling-only diff.
+  probe=scripts/verify-inventory-real-grype.py
+  baseline_probe=()
+  if grep -Fxq 'ADVISORY_BYTES = 4 * 1024**3' "$SOURCEBASTION_UPGRADE_BASE_CHECKOUT/$probe" &&
+     sed 's/^ADVISORY_BYTES = 4 \* 1024\*\*3$/ADVISORY_BYTES = 8 * 1024**3/' \
+       "$SOURCEBASTION_UPGRADE_BASE_CHECKOUT/$probe" | cmp -s - "$root/$probe"; then
+    echo "Using identical baseline Grype probe with the 8 GiB advisory ceiling"
+    baseline_probe=(-v "$root/$probe:/src/$probe:ro")
+  fi
   baseline_output="$canonical_output/baseline"
   mkdir -m 700 "$baseline_output"
   docker run --rm --init --no-healthcheck --user "$(id -u):$(id -g)" \
@@ -82,6 +92,7 @@ if [[ -n "${SOURCEBASTION_UPGRADE_BASE_IMAGE:-}" ]]; then
     --tmpfs /tmp:rw,noexec,nosuid,size=16m \
     -e PYTHONPATH= -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 \
     -v "$SOURCEBASTION_UPGRADE_BASE_CHECKOUT:/src:ro" -v "$work/canonical-source:/fixture:ro" \
+    "${baseline_probe[@]}" \
     -v "$database:/advisories:ro" -v "$baseline_output:/out" \
     -w /src --entrypoint python "$SOURCEBASTION_UPGRADE_BASE_IMAGE" scripts/verify-inventory-real-grype.py
   baseline_snapshot="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["consumer"]["advisory_snapshot_sha256"])' "$baseline_output/receipt.json")"

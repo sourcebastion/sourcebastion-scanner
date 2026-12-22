@@ -17,7 +17,7 @@ from .inputs import InputRefusal
 
 BINARY = Path("/usr/local/bin/grype")
 ADVISORIES = Path("/advisories")
-MAX_BYTES = 4 * 1024**3
+MAX_BYTES = 8 * 1024**3
 
 
 def _identity(info):

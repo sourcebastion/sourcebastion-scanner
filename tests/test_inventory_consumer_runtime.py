@@ -39,6 +39,19 @@ def prepared(tmp_path, monkeypatch):
     return spec, binary, root
 
 
+def test_advisory_generation_size_includes_metadata(tmp_path, monkeypatch):
+    spec, _, _ = prepared(tmp_path, monkeypatch)
+    database, snapshot = spec.advisory_files
+
+    def generation(total):
+        return replace(spec, advisory_files=((*database[:2], total - snapshot[2]), snapshot))
+
+    generation(4_325_270_195)
+    generation(8 * 1024**3)
+    with pytest.raises(ValueError, match="invalid-prepared-advisory"):
+        generation(8 * 1024**3 + 1)
+
+
 def test_holds_native_binary_and_exact_advisory_bytes_then_closes_every_fd(tmp_path, monkeypatch):
     spec, binary, root = prepared(tmp_path, monkeypatch)
     checks = []

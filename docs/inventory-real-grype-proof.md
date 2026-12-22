@@ -37,7 +37,7 @@ equal-snapshot or complete product-route acceptance is claimed.
 The proof reuses hosted smoke's source-free advisory generation. Before fixture
 admission it binds the installed inventory source, reviewed native binary hashes,
 explicit private config/environment, actual database status and every bounded
-advisory file, with at most 32 files, 32 directories, depth 8 and 4 GiB of
+advisory file, with at most 32 files, 32 directories, depth 8 and 8 GiB of
 aggregate advisory bytes. This file bound is separate from the 2 GiB container
 memory limit; files are hashed in 1 MiB chunks. Binary hashes derive from the official release archives already
 pinned by the image build. Admission has a separate 330-second limit. Composition,

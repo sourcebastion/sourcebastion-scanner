@@ -978,9 +978,13 @@ class BetterleaksScanner(GitleaksScanner):
                     "BETTERLEAKS_CONFIG", "BETTERLEAKS_CONFIG_TOML", "GITLEAKS_CONFIG", "GITLEAKS_CONFIG_TOML"))
                 or any((Path(path) / name).exists() for name in (".betterleaks.toml", ".betterleaksignore"))):
             self._fail("scope_unresolved")
-        return super()._scan_with_raw_output(
-            path, current_tree=True, config_path=None, ignore_path=None,
-        )
+        # Betterleaks otherwise searches the caller's working directory.
+        with tempfile.TemporaryDirectory(prefix="sourcebastion-ignores-") as private:
+            empty = Path(private) / ".betterleaksignore"
+            empty.touch(mode=0o600)
+            return super()._scan_with_raw_output(
+                path, current_tree=True, config_path=None, ignore_path=str(empty),
+            )
 
     def scan_openclaw_current_tree(self, source_root):
         self._fail("scope_unresolved")

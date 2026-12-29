@@ -51,12 +51,18 @@ def test_betterleaks_refuses_unqualified_version_and_hosted_paths(tmp_path, monk
 
 @pytest.mark.skipif(not all(shutil.which(name) for name in ("gitleaks", "betterleaks")),
                     reason="requires both offline scanner binaries")
-def test_two_real_scanners_same_occurrence(tmp_path):
+def test_two_real_scanners_same_occurrence(tmp_path, monkeypatch):
     import hashlib
     control = hashlib.sha256(b"synthetic-adapter-control").hexdigest()
     (tmp_path / "demo.json").write_text(json.dumps({"api_key": control}))
     rows = []
     for adapter in (GitleaksScanner, BetterleaksScanner):
+        if adapter is BetterleaksScanner:
+            caller = tmp_path.parent / (tmp_path.name + "-caller")
+            caller.mkdir()
+            monkeypatch.chdir(caller)
+            for name in (".betterleaksignore", ".gitleaksignore"):
+                (caller / name).write_text("demo.json:generic-api-key:1\n")
         row, = adapter().scan_current_tree(str(tmp_path))
         assert control not in json.dumps(row)
         rows.append(row)

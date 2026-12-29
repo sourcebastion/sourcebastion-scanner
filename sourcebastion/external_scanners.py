@@ -401,6 +401,7 @@ def _scoped_iac_tree(source_root: str, units: List[str]) -> Iterator[Path]:
 # (#54); until then this is at least tunable.
 DEFAULT_COMPONENT_TIMEOUTS = {
     "gitleaks": {"scan": 60},
+    "betterleaks": {"scan": 60},
     # M068 S02: Kingfisher's median was 1.14x Gitleaks' on the S01 sample.
     "kingfisher": {"scan": 120},
     "semgrep": {"scan": 900},
@@ -587,13 +588,21 @@ class GitleaksScanner(ScannerWrapper):
     """Wrapper for gitleaks secrets detection"""
 
     component_name = "gitleaks"
-    executable = "gitleaks"
+    _hosted_volume = False
+
+    @property
+    def executable(self):
+        # The adapter selects both the engine and its identity. A caller
+        # cannot substitute a different executable after the version probe.
+        if self._hosted_volume and self.component_name == "gitleaks":
+            return "/opt/scanners/gitleaks/usr/bin/gitleaks"
+        return self.component_name
 
     def use_hosted_volume(self) -> None:
         """Trusted controller only, before probing. Never search PATH on failure."""
         if getattr(self, "_installed", None) is not None:
             raise ValueError("Gitleaks already probed")
-        self.executable = "/opt/scanners/gitleaks/usr/bin/gitleaks"
+        self._hosted_volume = True
     # Trusted in-process consumers can observe redacted current-tree matches
     # while the corresponding read-only source snapshot is still available.
     redacted_report_observer = None
@@ -934,10 +943,54 @@ class GitleaksScanner(ScannerWrapper):
             "file": finding_path,
             "line": match.get("StartLine", 1),
             "severity": "critical",
-            "scanner": "gitleaks",
-            "gitleaks_entropy": entropy if type(entropy) in (int, float) and 0 <= entropy <= 8 else None,
+            "scanner": self.component_name,
         }
+        if self.version is not None:
+            finding["scanner_version"] = self.version
+        if self.component_name == "gitleaks":
+            finding["gitleaks_entropy"] = entropy if type(entropy) in (int, float) and 0 <= entropy <= 8 else None
         return self._add_ai_remediation_fields(self._add_v2_fields(finding, "hardcoded-secret"), match)
+
+
+class BetterleaksScanner(GitleaksScanner):
+    """Offline current-tree comparison only. Never registered in the scanner manager."""
+
+    component_name = "betterleaks"
+
+    def use_hosted_volume(self):
+        raise ValueError("Betterleaks is not enabled for hosted scans")
+
+    def install_command(self):
+        return "Install Betterleaks 1.10.1 on the trusted PATH"
+
+    def is_installed(self):
+        if not super().is_installed():
+            return False
+        if self.version != "1.10.1":
+            self._fail("invalid_output")
+        return True
+
+    def _scan_with_raw_output(self, path, *, current_tree, config_path, ignore_path):
+        # Never opt in to executing a repository's Betterleaks configuration.
+        # Reject unsupported modes instead of silently changing scan coverage.
+        if (not current_tree or config_path or ignore_path
+                or any(key in os.environ for key in (
+                    "BETTERLEAKS_CONFIG", "BETTERLEAKS_CONFIG_TOML", "GITLEAKS_CONFIG", "GITLEAKS_CONFIG_TOML"))
+                or any((Path(path) / name).exists() for name in (".betterleaks.toml", ".betterleaksignore"))):
+            self._fail("scope_unresolved")
+        # Betterleaks otherwise searches the caller's working directory.
+        with tempfile.TemporaryDirectory(prefix="sourcebastion-ignores-") as private:
+            empty = Path(private) / ".betterleaksignore"
+            empty.touch(mode=0o600)
+            return super()._scan_with_raw_output(
+                path, current_tree=True, config_path=None, ignore_path=str(empty),
+            )
+
+    def scan_openclaw_current_tree(self, source_root):
+        self._fail("scope_unresolved")
+
+    def scan_paths(self, source_root, covered_paths):
+        self._fail("scope_unresolved")
 
 
 class KingfisherScanner(ScannerWrapper):

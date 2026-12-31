@@ -22,9 +22,9 @@
       },
       {
         "distribution": "rpds-py",
-        "version": "2026.9.1",
-        "wheel": "rpds_py-2026.9.1-cp314-cp314-musllinux_1_2_x86_64.whl",
-        "wheel_sha256": "a5cf77eb04f20b720be95265a3e00eb2a14814074255cc27069c551b2db53118",
+        "version": "2026.12.2",
+        "wheel": "rpds_py-2026.12.2-cp314-cp314-musllinux_1_2_x86_64.whl",
+        "wheel_sha256": "201561c1220434dfc7c6155e745f21bf18204ce23d378df675f3b79ab1e7a053",
         "path": "rpds_py.libs/libgcc_s-f685abf1.so.1",
         "bytes": 538513,
         "sha256": "91a43de5877248a317d14faa35490ef474a1b33a83e235b52fb1eabf7108108e"
@@ -195,9 +195,9 @@
       },
       {
         "distribution": "rpds-py",
-        "version": "2026.9.1",
-        "wheel": "rpds_py-2026.9.1-cp314-cp314-musllinux_1_2_aarch64.whl",
-        "wheel_sha256": "e6d198bad4e49dd6732fbd636e2fc5c082f45c8cad0b4acb756b00c82c76072e",
+        "version": "2026.12.2",
+        "wheel": "rpds_py-2026.12.2-cp314-cp314-musllinux_1_2_aarch64.whl",
+        "wheel_sha256": "b5289c2b95c6a01767c6831440276027c80d06084104003e5082b0072a263931",
         "path": "rpds_py.libs/libgcc_s-0bf60adc.so.1",
         "bytes": 529921,
         "sha256": "f33db50df5fb0591ee20b789e7f26cb4593e3a36a3dcd45c668d5af03a3f5a87"

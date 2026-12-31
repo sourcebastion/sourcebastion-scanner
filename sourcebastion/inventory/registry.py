@@ -46,6 +46,7 @@ FORMATS = frozenset(NAMES.values()) | {
     "python-pylock",
     "python-uv-script-lock",
     "python-installed-metadata",
+    "go-vendor",
 }
 # Dispatch identity, independent of whether an adapter emitted any packages.
 # Unsupported, ignored and explicitly empty inputs still belong to a known
@@ -58,7 +59,7 @@ FORMAT_ECOSYSTEMS = {
         "python-pylock", "python-uv-script-lock", "python-installed-metadata",
     ), "pypi"),
     **dict.fromkeys(("npm-manifest", "npm-lock", "pnpm-lock", "yarn-lock"), "npm"),
-    **dict.fromkeys(("go-mod", "go-sum"), "golang"),
+    **dict.fromkeys(("go-mod", "go-sum", "go-vendor"), "golang"),
     **dict.fromkeys(("cargo-manifest", "cargo-lock"), "cargo"),
     **dict.fromkeys(("maven-pom", "gradle-manifest", "gradle-lock"), "maven"),
     **dict.fromkeys(("nuget-lock", "nuget-packages"), "nuget"),
@@ -75,6 +76,7 @@ REGISTRY_SHA256 = hashlib.sha256(
             "formats": sorted(FORMATS),
             "ecosystems": FORMAT_ECOSYSTEMS,
             "rules": [
+                "vendor/modules.txt",
                 "pylock[.name].toml",
                 "*.py.lock",
                 "dist-info/METADATA",
@@ -147,6 +149,8 @@ def format_for(path, config):
     mapped = dict(config.mappings).get(path)
     if mapped:
         return mapped
+    if path == "vendor/modules.txt" or path.endswith("/vendor/modules.txt"):
+        return "go-vendor"
     name = posixpath.basename(path)
     if name in NAMES:
         return NAMES[name]

@@ -10,6 +10,47 @@ from .inputs import InputRefusal
 from .licenses import observe
 
 VERSION = "sourcebastion.go-vendor/1"
+MAX_BATCH_BYTES = 2 * 1024 * 1024
+SOURCE_SUFFIXES = {".go", ".py", ".pyc", ".js", ".jsx", ".ts", ".tsx", ".c", ".h",
+                   ".cpp", ".hpp", ".java", ".rs", ".rb", ".php", ".cs", ".swift", ".kt", ".sh"}
+
+
+def license_name(path):
+    name = PurePosixPath(path).name.upper()
+    return (PurePosixPath(path).suffix.lower() not in SOURCE_SUFFIXES
+            and any(name == base or name.startswith((base + ".", base + "-", base + "_"))
+                    for base in ("LICENSE", "LICENCE", "COPYING")))
+
+
+def classify(texts, state, runtime):
+    """Bound each encoded request; a refused batch leaves its files unassessed."""
+    results, pending, size = {}, {}, 2
+
+    def flush():
+        if not pending:
+            return
+        result = go_sources.parse(json.dumps(pending, ensure_ascii=True).encode(), runtime=runtime,
+                                  deadline=state.source.deadline, check=state.step, mode="licenses")
+        state.step()  # Global work/deadline exhaustion still stops the operation.
+        if isinstance(result, dict):
+            files = result.get("files")
+            if not isinstance(files, dict) or set(files) != set(pending):
+                raise InputRefusal("invalid-go-source-observation")
+            results.update(files)
+
+    for digest, text in texts.items():
+        state.step()
+        # Default JSON spacing: each entry plus its possible comma-space.
+        entry_bytes = len(json.dumps({digest: text}, ensure_ascii=True).encode()) - 2
+        if entry_bytes + 2 > MAX_BATCH_BYTES:
+            continue
+        if size + entry_bytes + (2 if pending else 0) > MAX_BATCH_BYTES:
+            flush()
+            pending, size = {}, 2
+        size += entry_bytes + (2 if pending else 0)
+        pending[digest] = text
+    flush()
+    return results
 
 
 def extend(state, runtime):
@@ -22,7 +63,7 @@ def extend(state, runtime):
     candidates = []
     for entry in state.source.discover(ignored=state.config.ignored):
         state.step()
-        if entry.kind != "ignored" and PurePosixPath(entry.path).name.upper().startswith(("LICENSE", "COPYING")):
+        if entry.kind not in {"ignored", "directory"} and license_name(entry.path):
             candidates.append(entry)
     for row in manifests:
         state.step()
@@ -68,27 +109,32 @@ def extend(state, runtime):
                     prefixes[str(parent)].append(entry)
                     break
                 parent = parent.parent
-        license_files, texts = {}, {}
+        license_files, texts, omitted = {}, {}, set()
         for module in modules:
             for entry in ([] if module["replaced"] else prefixes[module["name"]]):
                 state.step()
-                if entry.kind != "file":
-                    raise InputRefusal("unsafe-go-vendor-license")
-                item = state.source.read(entry.path)
-                license_files[entry.path] = item
                 try:
+                    if entry.kind != "file":
+                        raise InputRefusal("unsafe-go-vendor-license")
+                    item = state.source.read(entry.path)
+                    license_files[entry.path] = item
                     texts[item.sha256] = item.content.decode("utf-8")
                 except UnicodeDecodeError:
-                    raise InputRefusal("invalid-input-encoding") from None
-        classified = {}
-        if texts:
-            batch = go_sources.parse(json.dumps(texts, ensure_ascii=True).encode(), runtime=runtime,
-                                     deadline=state.source.deadline, check=state.step, mode="licenses")
-            if not isinstance(batch, dict):
-                raise InputRefusal(batch.reason)
-            classified = batch.get("files")
-            if not isinstance(classified, dict) or set(classified) != set(texts):
-                raise InputRefusal("invalid-go-source-observation")
+                    omitted.add(entry.path)
+                except InputRefusal as error:
+                    if error.reason not in {
+                        "unsafe-go-vendor-license", "unavailable-input-path", "unavailable-input-file",
+                        "input-file-budget-exceeded", "non-regular-input", "unsafe-input-ancestor",
+                    }:
+                        raise
+                    omitted.add(entry.path)
+        classified = classify(texts, state, runtime)
+        omitted.update(path for path, item in license_files.items() if item.sha256 not in classified)
+        for path in omitted:
+            item = license_files.get(path)
+            state.inputs[path] = InputCoverage(
+                source_path=path, source_sha256=item.sha256 if item else None, format=None,
+                parser=VERSION, disposition="unresolved", reason="unassessed-vendor-license-file")
         for module in modules:
             state.step()
             source = origin.model_copy(update={"locator": f"module:line[{module['line']}]"})
@@ -101,7 +147,10 @@ def extend(state, runtime):
             refs, observations = [], []
             # Replacement origin/identity is unresolved; never assign the
             # original registry version or its license to a local replacement.
-            for entry in ([] if module["replaced"] else prefixes[module["name"]]):
+            # A readable MIT file cannot hide an unreadable/conflicting sibling.
+            # Keep the occurrence, but let assess() produce its explicit gap.
+            incomplete = any(entry.path in omitted for entry in prefixes[module["name"]])
+            for entry in ([] if module["replaced"] or incomplete else prefixes[module["name"]]):
                 state.step()
                 license_file = license_files[entry.path]
                 classification = classified[license_file.sha256]

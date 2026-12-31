@@ -77,13 +77,17 @@ def test_nested_module_does_not_lend_its_license_to_parent(tmp_path, helper):
     assert result.license_gaps[0].occurrence_id == rows["example.org/a"].id
 
 
-def test_symlink_license_refuses_inventory(tmp_path, helper):
+def test_symlink_license_leaves_gap_and_preserves_other_inventory(tmp_path, helper):
     write(tmp_path, "vendor/modules.txt", "# example.org/a v1.0.0\n")
     file = write(tmp_path, "vendor/example.org/a/LICENSE", "MIT")
     file.unlink()
     file.symlink_to(tmp_path / "outside")
+    write(tmp_path, "requirements.txt", "requests==2.32.0\n")
     result = run(tmp_path)
-    assert result.stages.inventory == "failed" and not result.occurrences
+    assert result.stages.inventory == "partial"
+    assert {r.name for r in result.occurrences} == {"requests", "example.org/a"}
+    assert not result.licenses
+    assert any(r.reason == "unassessed-vendor-license-file" for r in result.coverage.inputs)
 
 
 def test_ignored_license_is_a_gap_not_an_unignored_lookup(tmp_path, helper):
@@ -109,3 +113,53 @@ def test_two_vendor_trees_keep_separate_source_contexts(tmp_path, helper):
     assert len({r.root_id for r in result.occurrences}) == 2
     assert len({r.occurrence_id for r in result.licenses}) == 2
     assert len(result.occurrences) == len(result.licenses) == 2
+
+
+def test_license_directory_source_file_and_british_spelling(tmp_path, helper):
+    write(tmp_path, "vendor/modules.txt", "# example.org/a v1.0.0\n")
+    write(tmp_path, "vendor/example.org/a/licenses/notice", "ordinary directory")
+    write(tmp_path, "vendor/example.org/a/license.go", "package a")
+    write(tmp_path, "vendor/example.org/a/LICENCE", "MIT")
+    write(tmp_path, "vendor/example.org/a/LICENSE.MPL-2.0", "MPL-2.0")
+    result = run(tmp_path)
+    assert len(result.occurrences) == 1 and len(result.licenses) == 2
+    assert {r.expression for r in result.licenses} == {"MIT", "MPL-2.0"}
+
+
+def test_non_utf8_sibling_does_not_allow_partial_license_credit(tmp_path, helper):
+    write(tmp_path, "vendor/modules.txt", "# example.org/a v1.0.0\n")
+    write(tmp_path, "vendor/example.org/a/LICENSE", "MIT")
+    write(tmp_path, "vendor/example.org/a/COPYING", "").write_bytes(b"\xff")
+    write(tmp_path, "requirements.txt", "requests==2.32.0\n")
+    result = run(tmp_path)
+    assert result.stages.inventory == "partial"
+    assert len(result.occurrences) == 2 and not result.licenses
+    assert len(result.license_gaps) == 2
+
+
+def test_large_encoded_license_set_splits_and_failed_batch_leaves_gap(tmp_path, helper, monkeypatch):
+    original = go_sources.parse
+    sizes = []
+
+    def parse(content, *, mode, **kwargs):
+        if mode != "licenses":
+            return original(content, mode=mode, **kwargs)
+        sizes.append(len(content))
+        if len(sizes) == 1:
+            return go_sources.Document("failed", "go-parser-runtime-refused")
+        return {"source_sha256": hashlib.sha256(content).hexdigest(), "files": {
+            digest: {"source_sha256": digest, "classifier": "github.com/google/licensecheck@v0.3.1",
+                     "expression": "MIT"} for digest in json.loads(content)
+        }}
+
+    monkeypatch.setattr(go_sources, "parse", parse)
+    write(tmp_path, "vendor/modules.txt", "# example.org/a v1.0.0\n# example.org/b v1.0.0\n")
+    # Each file fits the native input limit; the combined encoded request does not.
+    write(tmp_path, "vendor/example.org/a/LICENSE", "a" * 1100000)
+    write(tmp_path, "vendor/example.org/b/LICENSE", "b" * 1100000)
+    write(tmp_path, "requirements.txt", "requests==2.32.0\n")
+    result = run(tmp_path)
+    assert len(sizes) == 2 and all(size <= 2 * 1024 * 1024 for size in sizes)
+    assert len(result.occurrences) == 3 and result.stages.inventory == "partial"
+    assert len(result.licenses) == 1
+    assert next(r.name for r in result.occurrences if r.id == result.licenses[0].occurrence_id) == "example.org/b"

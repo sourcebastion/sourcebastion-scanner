@@ -36,7 +36,10 @@ source evidence, not proof of the contents of a distributed binary.
   Replacements have no selected version or inherited original-package license.
 - License files are assigned to their nearest module prefix. Nested licenses
   are included; nested modules do not lend licenses to parents. Ignore policy,
-  symlink refusal, shared byte/work/deadline limits and source revalidation apply.
+  no-follow reads, shared byte/work/deadline limits and source revalidation apply.
+  Unreadable/unsafe license files make their module unassessed, preserving other
+  inventory. Source mutation or global budget/deadline exhaustion still stops.
+  Encoded classification batches stay within the native2MiB input ceiling.
 - Pinned licensecheck must match100% of normalized words with exactly one
   non-URL match. Other results are `NOASSERTION`; multiple/conflicting files
   remain separate observations. The SPDX parser still validates identifiers.

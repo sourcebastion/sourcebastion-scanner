@@ -24,7 +24,8 @@ def prepare(destination):
     if architecture is None or platform.system() != "Linux":
         raise ValueError("native-linux-required")
     source = Path(__file__).resolve().parents[1] / "cmd/inventory-provider"
-    names = ("go.mod", "go.sum", "main.go", "main_test.go", "toolchain.json", "gomod/main.go", "gomod/main_test.go")
+    names = ("go.mod", "go.sum", "main.go", "main_test.go", "toolchain.json", "gomod/main.go", "gomod/main_test.go",
+             "gomod/vendor.go", "gomod/vendor_test.go")
     before = {name: digest(source / name) for name in names}
     pins = json.loads((source / "toolchain.json").read_text())
     destination.mkdir(parents=True, exist_ok=False)

@@ -22,8 +22,7 @@ def prepare(output):
         raise ValueError("native-linux-go-preparation-required")
     root = Path(__file__).resolve().parents[1]
     source = root / "cmd/inventory-provider"
-    names = ("go.mod", "go.sum", "main.go", "main_test.go", "toolchain.json", "gomod/main.go", "gomod/main_test.go",
-             "gomod/vendor.go", "gomod/vendor_test.go")
+    names = ("go.mod", "go.sum", "main.go", "main_test.go", "toolchain.json", "gomod/main.go", "gomod/main_test.go")
     source_files = {name: sha(source / name) for name in names}
     pins = json.loads((source / "toolchain.json").read_text())
     output.mkdir(parents=True, exist_ok=False)
@@ -53,7 +52,7 @@ def prepare(output):
     # Hydrate reviewed module metadata in maintenance, then forbid downloads
     # during tests/build. No customer source is admitted to this stage.
     run("hydrate", ["list", "-m", "-json", "all"])
-    run("download", ["mod", "download", "golang.org/x/mod", "github.com/google/licensecheck"])
+    run("download", ["mod", "download", "golang.org/x/mod"])
     env.update(GOPROXY="off", GOSUMDB="off")
     run("test", ["test", "-trimpath", "-count=1", "-p", "2", "-timeout", "90s", "./gomod"])
     binary = output / "sourcebastion-go-source"
@@ -61,12 +60,9 @@ def prepare(output):
     run("buildinfo", ["version", "-m", str(binary)])
     run("module", ["list", "-m", "-json", "golang.org/x/mod"])
     module = json.loads((output / "module.stdout").read_text())
-    run("licensecheck-module", ["list", "-m", "-json", "github.com/google/licensecheck"])
-    license_module = json.loads((output / "licensecheck-module.stdout").read_text())
     notices = output / "notices"
     notices.mkdir()
     for name, path in (("Go-LICENSE", output / "go/LICENSE"), ("x-mod-LICENSE", Path(module["Dir"]) / "LICENSE"),
-                       ("licensecheck-LICENSE", Path(license_module["Dir"]) / "LICENSE"),
                        ("SourceBastion-LICENSE", root / "LICENSE")):
         shutil.copyfile(path, notices / name)
     (output / "manifest.json").write_text(json.dumps({

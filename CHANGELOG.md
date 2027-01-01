@@ -1,13 +1,14 @@
 ## Unreleased
 
-## [2.2.11] - 2026-12-31
+## [2.2.11] - Unpublished; release cancelled
 
 ### What's Changed
 * Task: M121/S01/T01 Bind secret findings to the selected engine by @jfelten in https://github.com/sourcebastion/sourcebastion-scanner/pull/285
-* Task: M130/S01/T05 Capture offline vendored Go versions and licenses by @jfelten in https://github.com/sourcebastion/sourcebastion-scanner/pull/287
+* The proposed Go vendor licensing feature was withdrawn before publication.
 
 
-**Full Changelog**: https://github.com/sourcebastion/sourcebastion-scanner/compare/v2.2.10...v2.2.11
+The publication workflow was cancelled. The latest published release remains
+v2.2.10; this heading records release preparation, not an available release.
 
 ## [2.2.10] - 2026-12-22
 

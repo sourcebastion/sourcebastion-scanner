@@ -103,7 +103,7 @@ func observe(content []byte) (*observation, error) {
 	return result, nil
 }
 
-func runMode(ctx context.Context, input io.Reader, output io.Writer, limit int, mode string) error {
+func run(ctx context.Context, input io.Reader, output io.Writer, limit int) error {
 	if limit < 1 || limit > maxOutput {
 		return errors.New("invalid-go-source-output-limit")
 	}
@@ -112,7 +112,7 @@ func runMode(ctx context.Context, input io.Reader, output io.Writer, limit int, 
 	}
 	// The executable's outer deadline covers a blocked stdin as well as parsing.
 	type answer struct {
-		document any
+		document *observation
 		err      error
 	}
 	ready := make(chan answer, 1)
@@ -122,17 +122,7 @@ func runMode(ctx context.Context, input io.Reader, output io.Writer, limit int, 
 			ready <- answer{err: errors.New("go-source-input-refused")}
 			return
 		}
-		var document any
-		switch mode {
-		case "module":
-			document, err = observe(content)
-		case "vendor":
-			document, err = observeVendor(content)
-		case "licenses":
-			document, err = observeLicenses(content)
-		default:
-			err = errors.New("invalid-go-source-arguments")
-		}
+		document, err := observe(content)
 		ready <- answer{document, err}
 	}()
 	var result answer
@@ -167,17 +157,12 @@ func runMode(ctx context.Context, input io.Reader, output io.Writer, limit int, 
 	}
 }
 
-func run(ctx context.Context, input io.Reader, output io.Writer, limit int) error {
-	return runMode(ctx, input, output, limit, "module")
-}
-
 func main() {
 	runtime.GOMAXPROCS(2)
 	args := flag.NewFlagSet("sourcebastion-go-source", flag.ContinueOnError)
 	args.SetOutput(io.Discard)
 	remaining := args.Duration("remaining", 0, "remaining outer deadline, at most 150s")
 	output := args.Int("output-bytes", maxOutput, "remaining bounded output")
-	mode := args.String("mode", "module", "module, vendor or licenses source observation")
 	if args.Parse(os.Args[1:]) != nil || args.NArg() != 0 || *remaining <= 0 || *remaining > 150*time.Second || *output < 1 || *output > maxOutput {
 		fmt.Fprintln(os.Stderr, "invalid-go-source-arguments")
 		os.Exit(2)
@@ -186,7 +171,7 @@ func main() {
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, *remaining)
 	defer cancel()
-	if err := runMode(ctx, os.Stdin, os.Stdout, *output, *mode); err != nil {
+	if err := run(ctx, os.Stdin, os.Stdout, *output); err != nil {
 		// Never print library errors, source paths, tokens, or credentials.
 		reason := err.Error()
 		if !strings.HasPrefix(reason, "go-source-") && !strings.HasPrefix(reason, "invalid-go-source-") && !strings.HasPrefix(reason, "unsupported-go-") {

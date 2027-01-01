@@ -127,9 +127,7 @@ def decode(raw, content, *, check):
         raise InputRefusal("invalid-go-source-observation") from None
 
 
-def parse(content, *, runtime, deadline, check, max_records=100000, mode="module"):
-    if mode not in {"module", "vendor", "licenses"}:
-        raise ValueError("invalid-go-source-mode")
+def parse(content, *, runtime, deadline, check, max_records=100000):
     if type(content) is not bytes or not callable(check):
         raise TypeError("trusted-go-parser-inputs-required")
     if runtime is not None and not isinstance(runtime, Runtime):
@@ -174,8 +172,7 @@ def parse(content, *, runtime, deadline, check, max_records=100000, mode="module
         if remaining <= 0:
             raise InputRefusal("go-source-deadline-exceeded")
         process = subprocess.run(
-            [f"/proc/self/fd/{descriptor}", "--remaining", f"{remaining:.9f}s",
-             *([] if mode == "module" else ["--mode", mode])],
+            [f"/proc/self/fd/{descriptor}", "--remaining", f"{remaining:.9f}s"],
             pass_fds=(descriptor,),
             input=content,
             capture_output=True,
@@ -206,13 +203,6 @@ def parse(content, *, runtime, deadline, check, max_records=100000, mode="module
             raise InputRefusal(reason.decode() if reason in allowed else "go-parser-runtime-refused")
         if process.stderr:
             raise InputRefusal("go-parser-runtime-refused")
-        if mode != "module":
-            value = _decode(process.stdout, check)
-            if value.get("source_sha256") != hashlib.sha256(content).hexdigest():
-                raise InputRefusal("invalid-go-source-observation")
-            if time.monotonic() > deadline:
-                raise InputRefusal("go-source-deadline-exceeded")
-            return value
         observation = decode(process.stdout, content, check=check)
         if len(observation.requirements) > max_records:
             raise InputRefusal("go-source-record-budget-exceeded")

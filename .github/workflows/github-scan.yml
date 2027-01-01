@@ -199,7 +199,7 @@ jobs:
         # A trusted post-scan job performs the upload. The scan job stays
         # read-only when it executes pull-request source.
         if: ${{ false }}
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           sarif_file: ${{ env.SOURCEBASTION_SARIF }}
         continue-on-error: true
@@ -379,6 +379,6 @@ jobs:
           path: scan-results
 
       - name: Upload SARIF to GitHub Security
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           sarif_file: scan-results/ez-appsec.sarif

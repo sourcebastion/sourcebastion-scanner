@@ -540,7 +540,6 @@ def _compose(
         # customer config can supply code or an arbitrary parser callback.
         extra = SimpleNamespace(
             source=source,
-            config=config,
             npm_query_cache={},
             result=result,
             limits=limits,
@@ -591,9 +590,6 @@ def _compose(
             from .compose_go import extend as extend_go
 
             extend_go(extra, go_runtime)
-            from .compose_go_vendor import extend as extend_vendor
-
-            extend_vendor(extra, go_runtime)
             from .compose_metadata import extend as extend_metadata
 
             extend_metadata(extra)

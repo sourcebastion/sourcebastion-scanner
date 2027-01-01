@@ -58,8 +58,7 @@ ID_LIST_FIELDS = frozenset(
 )
 EXPECTATIONS = Path("evaluation/m046/canonical-source-expectations-v1.json")
 CORPUS = Path("tests/fixtures/inventory/corpus.json")
-GO_SOURCE_FILES = frozenset({"go.mod", "go.sum", "main.go", "main_test.go", "toolchain.json", "gomod/main.go", "gomod/main_test.go",
-                             "gomod/vendor.go", "gomod/vendor_test.go"})
+GO_SOURCE_FILES = frozenset({"go.mod", "go.sum", "main.go", "main_test.go", "toolchain.json", "gomod/main.go", "gomod/main_test.go"})
 
 
 def render(value):
